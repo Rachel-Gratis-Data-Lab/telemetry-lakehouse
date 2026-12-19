@@ -58,7 +58,6 @@ spark-warehouse/
 metastore_db/
 derby.log
 delta_lake/
-minio_data/
 kafka_data/
 postgres_data/
 localstack_data/
