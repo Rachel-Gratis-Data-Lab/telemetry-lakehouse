@@ -1,0 +1,89 @@
+# ==============================================================================
+# Environment & Secrets
+# ==============================================================================
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# ==============================================================================
+# Python & Testing
+# ==============================================================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.venv/
+venv/
+env/
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+
+# ==============================================================================
+# Terraform & LocalStack IaC
+# ==============================================================================
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# Note: Keep .terraform.lock.hcl committed if you want pinned provider versions;
+# uncomment below only if you prefer ignoring it locally.
+# .terraform.lock.hcl
+
+# ==============================================================================
+# Data, Lakehouse Storage, Spark & Docker Volumes
+# ==============================================================================
+data/
+checkpoints/
+spark-warehouse/
+metastore_db/
+derby.log
+delta_lake/
+minio_data/
+kafka_data/
+postgres_data/
+localstack_data/
+*.duckdb
+*.duckdb.wal
+*.parquet
+*.orc
+*.avro
+
+# ==============================================================================
+# AI Agent & Local IDE Overrides
+# ==============================================================================
+# Keep AGENTS.md, CLAUDE.md, and .claude/settings.json tracked;
+# ignore machine-local overrides and editor caches.
+.claude/settings.local.json
+.claude/cache/
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# ==============================================================================
+# OS Artifacts
+# ==============================================================================
+.DS_Store
+Thumbs.db
+Desktop.ini
