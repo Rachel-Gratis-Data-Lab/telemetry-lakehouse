@@ -69,6 +69,37 @@ services:
       retries: 10
       start_period: 10s
 
+  # One-shot, idempotent: create the Delta Lake bucket in RustFS if missing.
+  # Reuses the RustFS image (Alpine + curl with SigV4), so no extra image pull.
+  rustfs-bucket-init:
+    image: rustfs/rustfs:1.1.0
+    restart: "no"
+    depends_on:
+      rustfs:
+        condition: service_healthy
+    environment:
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:-rustfsadmin}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:-rustfsadmin}
+      RUSTFS_BUCKET: ${RUSTFS_BUCKET:-telemetry-lakehouse}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -eu
+        url="http://rustfs:9000/$${RUSTFS_BUCKET}"
+        auth="$${RUSTFS_ACCESS_KEY}:$${RUSTFS_SECRET_KEY}"
+        sig="aws:amz:$${AWS_REGION}:s3"
+        head=$$(curl -s -o /dev/null -w '%{http_code}' --aws-sigv4 "$$sig" --user "$$auth" -I "$$url")
+        if [ "$$head" = "200" ]; then
+          echo "bucket '$${RUSTFS_BUCKET}' already exists"; exit 0
+        fi
+        put=$$(curl -s -o /tmp/put.out -w '%{http_code}' --aws-sigv4 "$$sig" --user "$$auth" -X PUT "$$url")
+        case "$$put" in
+          200) echo "bucket '$${RUSTFS_BUCKET}' created" ;;
+          409) echo "bucket '$${RUSTFS_BUCKET}' already exists (409)" ;;
+          *) echo "bucket create failed: HTTP $$put"; cat /tmp/put.out; exit 1 ;;
+        esac
+
   localstack:
     image: localstack/localstack:2026.12.0
     container_name: telemetry-localstack

@@ -8,7 +8,8 @@ Assist with implementing and verifying the `telemetry-lakehouse` codebase under 
 ## Commands & Checks
 - Terraform init/validate (LocalStack): `terraform -chdir=terraform init -backend=false && terraform -chdir=terraform validate`
 - Compose check: `docker compose config`
-- Tests: `pytest`
+- Tests: `pytest`, `pytest -m integration` (container integration)
+- Developer verification script (with optional container integration tests): `scripts/verify.sh [--integration]`
 
 ## Non-Negotiable Engineering Rules
 - Enforce type hints on Python functions and explicit schemas on Spark/Delta writes; keep Bronze schema strict and isolate `mergeSchema` to Silver promotion.
