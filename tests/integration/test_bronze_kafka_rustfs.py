@@ -6,14 +6,13 @@ import json
 from collections import Counter, defaultdict
 
 import pytest
-from confluent_kafka import KafkaError, Message, Producer
 from delta.tables import DeltaTable
 from pyspark.sql import SparkSession
 
 from telemetry_lakehouse.bronze.ingest import run_bronze_ingest
-from telemetry_lakehouse.bronze.schema import BRONZE_SCHEMA
+from telemetry_lakehouse.contracts import BRONZE_SCHEMA
 
-from .support import TEST_TOPIC_PARTITIONS, IntegrationRun
+from .support import TEST_TOPIC_PARTITIONS, IntegrationRun, produce_messages
 
 pytestmark = pytest.mark.integration
 
@@ -43,26 +42,7 @@ def _deterministic_messages() -> list[tuple[str, str]]:
 
 
 def _produce(bootstrap: str, topic: str, messages: list[tuple[str, str]]) -> None:
-    errors: list[KafkaError] = []
-
-    def _on_delivery(err: KafkaError | None, _msg: Message) -> None:
-        if err is not None:
-            errors.append(err)
-
-    producer = Producer(
-        {"bootstrap.servers": bootstrap, "enable.idempotence": True, "acks": "all"}
-    )
-    for i, (key, payload) in enumerate(messages):
-        producer.produce(
-            topic,
-            key=key.encode("utf-8"),
-            value=payload.encode("utf-8"),
-            partition=i % TEST_TOPIC_PARTITIONS,
-            on_delivery=_on_delivery,
-        )
-    remaining = producer.flush(30)
-    assert remaining == 0, f"{remaining} messages not delivered"
-    assert not errors, f"delivery errors: {errors}"
+    produce_messages(bootstrap, topic, list(messages))
 
 
 def _run_once(spark: SparkSession, run: IntegrationRun) -> None:

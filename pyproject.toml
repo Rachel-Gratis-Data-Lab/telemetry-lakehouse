@@ -28,6 +28,7 @@ dev = [
 
 [project.scripts]
 telemetry-bronze = "telemetry_lakehouse.bronze.ingest:main"
+telemetry-silver = "telemetry_lakehouse.silver.pipeline:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/telemetry_lakehouse"]

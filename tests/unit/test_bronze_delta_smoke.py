@@ -17,7 +17,7 @@ from telemetry_lakehouse.bronze.ingest import (
     transform_to_bronze,
     write_bronze_stream,
 )
-from telemetry_lakehouse.bronze.schema import BRONZE_SCHEMA, KAFKA_SOURCE_SCHEMA
+from telemetry_lakehouse.contracts import BRONZE_SCHEMA, KAFKA_SOURCE_SCHEMA
 
 KafkaRow = tuple[bytes | None, bytes | None]
 KafkaDfFactory = Callable[..., DataFrame]

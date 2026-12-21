@@ -24,12 +24,9 @@ from confluent_kafka import KafkaException
 from confluent_kafka.admin import AdminClient, NewTopic
 from pyspark.sql import SparkSession
 
-from telemetry_lakehouse.bronze.config import (
-    BronzeSettings,
-    bronze_checkpoint_path,
-    bronze_table_path,
-)
+from telemetry_lakehouse.bronze.config import BronzeSettings
 from telemetry_lakehouse.bronze.session import build_spark_session
+from telemetry_lakehouse.storage import TableLayout, checkpoint_path, table_path
 
 from .support import TEST_TOPIC_PARTITIONS, IntegrationRun
 
@@ -59,24 +56,25 @@ def kafka_admin(settings: BronzeSettings) -> AdminClient:
 
 @pytest.fixture(scope="session")
 def s3(settings: BronzeSettings) -> Any:
+    store = settings.storage
     client = boto3.client(
         "s3",
-        endpoint_url=settings.rustfs_endpoint,
-        aws_access_key_id=settings.rustfs_access_key.get_secret_value(),
-        aws_secret_access_key=settings.rustfs_secret_key.get_secret_value(),
-        region_name=settings.aws_region,
+        endpoint_url=store.rustfs_endpoint,
+        aws_access_key_id=store.rustfs_access_key.get_secret_value(),
+        aws_secret_access_key=store.rustfs_secret_key.get_secret_value(),
+        region_name=store.aws_region,
         config=Config(s3={"addressing_style": "path"}, retries={"max_attempts": 3}),
     )
     try:
-        client.head_bucket(Bucket=settings.rustfs_bucket)
+        client.head_bucket(Bucket=store.rustfs_bucket)
     except ClientError as exc:
         if exc.response.get("Error", {}).get("Code") in {"404", "NoSuchBucket", "NotFound"}:
-            client.create_bucket(Bucket=settings.rustfs_bucket)
+            client.create_bucket(Bucket=store.rustfs_bucket)
         else:
             pytest.fail(f"RustFS bucket check failed: {exc}")
     except BotoCoreError as exc:
         pytest.fail(
-            f"RustFS unreachable at {settings.rustfs_endpoint}: {exc}. "
+            f"RustFS unreachable at {store.rustfs_endpoint}: {exc}. "
             "Is `docker compose up -d rustfs` running?"
         )
     return client
@@ -132,8 +130,8 @@ def integration_run(
         settings=run_settings,
         topic=topic,
         consumer_group=f"bronze-it-{run_id}",
-        table_path=bronze_table_path(run_settings, prefix=f"{s3_prefix}bronze"),
-        checkpoint_path=bronze_checkpoint_path(run_settings),
+        table_path=table_path(run_settings.storage, f"{s3_prefix}bronze"),
+        checkpoint_path=checkpoint_path(run_settings.storage, TableLayout.BRONZE),
     )
     try:
         yield run
@@ -143,5 +141,5 @@ def integration_run(
         try:
             kafka_admin.delete_topics([topic])[topic].result(ADMIN_TIMEOUT_S)
         finally:
-            _delete_prefix(s3, run_settings.rustfs_bucket, s3_prefix)
+            _delete_prefix(s3, run_settings.storage.rustfs_bucket, s3_prefix)
         # Checkpoint lives under tmp_path; pytest removes it.

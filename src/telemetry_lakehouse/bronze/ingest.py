@@ -18,13 +18,10 @@ from pyspark.sql import functions as F
 from pyspark.sql.streaming import StreamingQuery
 from pyspark.sql.types import DataType, IntegerType, LongType, StringType, TimestampType
 
-from telemetry_lakehouse.bronze.config import (
-    BronzeSettings,
-    bronze_checkpoint_path,
-    bronze_table_path,
-    kafka_source_options,
-)
-from telemetry_lakehouse.bronze.schema import BRONZE_SCHEMA
+from telemetry_lakehouse import storage
+from telemetry_lakehouse.bronze.config import BronzeSettings, kafka_source_options
+from telemetry_lakehouse.contracts.schemas import BRONZE_SCHEMA
+from telemetry_lakehouse.storage import TableLayout
 
 # Kafka never emits null topic/partition/offset; Spark's source just declares
 # them nullable. ``coalesce`` with a sentinel is the PySpark-native way to
@@ -126,8 +123,8 @@ def run_bronze_ingest(
     available_now: bool = False,
 ) -> StreamingQuery:
     """Wire Kafka source -> Bronze transform -> Delta sink and start the query."""
-    target = table_path or bronze_table_path(settings)
-    checkpoint = checkpoint_path or bronze_checkpoint_path(settings)
+    target = table_path or storage.table_path(settings.storage, TableLayout.BRONZE)
+    checkpoint = checkpoint_path or storage.checkpoint_path(settings.storage, TableLayout.BRONZE)
     ensure_bronze_table(spark, target)
     kafka_df = read_kafka_stream(spark, settings, topic=topic, consumer_group=consumer_group)
     return write_bronze_stream(
