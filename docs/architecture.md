@@ -33,6 +33,7 @@ Showcase Project #1 implements a zero-data-loss streaming telemetry lakehouse on
 | DuckDB zero-copy read check (`delta` extension over Gold; column mapping resolved) | ✅ M2 | [gold-aggregation.md §6](gold-aggregation.md#6-serving-zero-copy-duckdb-reads) |
 | Schema/contract suite (every schema pinned; written tables checked against contracts) | ✅ M2 | [testing.md](testing.md) |
 | Test tiers and `scripts/verify.sh` | ✅ | [testing.md](testing.md) |
+| CI: GitHub Actions static/IaC checks + `verify.sh` (no containers) | ✅ | [testing.md §CI](testing.md#continuous-integration-githubworkflowsciyml) |
 
 ## 3. Data Flow (Medallion Architecture)
 

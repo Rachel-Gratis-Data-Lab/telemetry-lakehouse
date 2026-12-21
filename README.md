@@ -75,6 +75,21 @@ scripts/show_tables.py             # row counts + rows of bronze, silver, dlq, g
 
 Test tiers, isolation and troubleshooting: [docs/testing.md](docs/testing.md).
 
+### Continuous Integration
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every pull request and on
+pushes to `main`. It has a read-only token and cancels runs that a newer push replaces.
+
+- **Static / IaC:** `docker compose config --quiet`, `terraform fmt -check -recursive`,
+  `terraform init -backend=false` + `validate`.
+- **Python & Spark:** Python 3.12, JDK 17 and `.[dev]` via uv, then `scripts/verify.sh`
+  (pytest fast tiers, ruff, mypy). The uv, Ivy, DuckDB-extension and Terraform-provider
+  caches keep reruns fast.
+
+The live integration suite (`--integration`) stays local. That keeps CI fast and free,
+and no LocalStack token secret is needed. Details:
+[docs/testing.md](docs/testing.md#continuous-integration-githubworkflowsciyml).
+
 ## Repository Layout
 
 - `AGENTS.md` — Concise project rules, commands, and non-negotiable invariants (linked from `CLAUDE.md`)
@@ -89,6 +104,8 @@ Test tiers, isolation and troubleshooting: [docs/testing.md](docs/testing.md).
   File-level layout: [docs/architecture.md §6](docs/architecture.md#6-code-layout).
 - `tests/`: `unit/` (container-free) and `integration/` (live Kafka + RustFS + PostGIS).
 - `scripts/verify.sh`: fast checks by default; `--integration` adds the live-stack tests.
+- `.github/workflows/ci.yml`: GitHub Actions; static/IaC checks + `scripts/verify.sh` on
+  PRs and on pushes to `main`.
 - `docs/`:
   - `architecture.md`: data flow, design decisions, storage, configuration, dependencies;
   - `bronze-ingest.md`, `silver-reconciliation.md`, `gold-aggregation.md`,
