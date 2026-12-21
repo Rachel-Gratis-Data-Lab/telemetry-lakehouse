@@ -1,4 +1,4 @@
-"""Shared data contracts: Spark schemas, DLQ failure codes, payload models."""
+"""Shared data contracts: Spark schemas, DLQ failure codes, payload models, Gold layout."""
 
 from telemetry_lakehouse.contracts.failures import (
     FAILURE_PRECEDENCE,
@@ -6,11 +6,21 @@ from telemetry_lakehouse.contracts.failures import (
     FailureReason,
     FailureStage,
 )
+from telemetry_lakehouse.contracts.gold import (
+    GEOHASH_BASE32,
+    GEOHASH_PRECISION,
+    GOLD_CLUSTER_BY,
+    GOLD_METRIC_COLUMNS,
+    GOLD_TABLE_PROPERTIES,
+    GOLD_WINDOW_DURATION,
+)
 from telemetry_lakehouse.contracts.schemas import (
     BRONZE_SCHEMA,
     DLQ_KEY,
     DLQ_SCHEMA,
     EXTRA_METRICS_PREFIX,
+    GOLD_KEY,
+    GOLD_SCHEMA,
     KAFKA_SOURCE_SCHEMA,
     KNOWN_METRIC_KEYS,
     KNOWN_METRICS_SCHEMA,
@@ -38,6 +48,14 @@ __all__ = [
     "EXTRA_METRICS_PREFIX",
     "FAILURE_PRECEDENCE",
     "FAILURE_STAGE_OF",
+    "GEOHASH_BASE32",
+    "GEOHASH_PRECISION",
+    "GOLD_CLUSTER_BY",
+    "GOLD_KEY",
+    "GOLD_METRIC_COLUMNS",
+    "GOLD_SCHEMA",
+    "GOLD_TABLE_PROPERTIES",
+    "GOLD_WINDOW_DURATION",
     "KAFKA_SOURCE_SCHEMA",
     "KNOWN_METRICS_SCHEMA",
     "KNOWN_METRIC_KEYS",

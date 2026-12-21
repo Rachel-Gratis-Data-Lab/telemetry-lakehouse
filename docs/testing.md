@@ -26,7 +26,7 @@ cp .env.example .env                     # only needed for --integration
 table's row count and rows, in a stable key order.
 
 ```bash
-scripts/show_tables.py                     # bronze, silver, dlq (default TableLayout paths)
+scripts/show_tables.py                     # bronze, silver, dlq, gold (default TableLayout paths)
 scripts/show_tables.py silver dlq --limit 0
 scripts/show_tables.py --horizontal        # one line per row instead of one block per row
 scripts/show_tables.py --path s3a://telemetry-lakehouse/_it/<run_id>/silver
@@ -45,10 +45,16 @@ overrides the default marker filter.
 
 Shared helpers:
 
-- `tests/unit/sentinels.py`: fake env values (`STORAGE_ENV`, `BRONZE_ENV`, `SILVER_ENV`).
+- `tests/unit/sentinels.py`: fake env values (`STORAGE_ENV`, `BRONZE_ENV`, `SILVER_ENV`,
+  `GOLD_ENV`).
 - `tests/unit/conftest.py`: the local Spark session and the example payloads.
 - `tests/unit/silver_support.py`: payload builders, Bronze table seeding, and Silver
   stream runs.
+- `tests/unit/gold_support.py`:
+  - a `Reading` builder for Silver rows;
+  - `seed_silver`, which uses the real Silver MERGE, so the change feed is real;
+  - Gold stream runs and MERGE-metric helpers;
+  - a textbook bisection geohash encoder, used only as a test reference.
 
 ### 1. Config and contracts (no Spark)
 - **`test_storage.py`**
@@ -77,6 +83,20 @@ Shared helpers:
   - The Pydantic v1/v2 models accept the example payloads, reject the bad-geo example,
     and agree with the `KNOWN_*` Spark schema keys.
   - Every `FailureReason` has a stage and a place in the precedence order.
+  - `GOLD_SCHEMA` matches the specification. `GOLD_KEY`, the clustering columns, the
+    table properties, the geohash alphabet and the window agree with it.
+- **`test_gold_config.py`**
+  - `GoldSettings` composes `StorageSettings`; each missing variable is named; invalid
+    `SPARK_MAX_FILES_PER_TRIGGER` values are rejected.
+  - The source options read the change feed (`readChangeFeed=true`) with
+    `maxFilesPerTrigger`.
+  - The Gold conf adds UTC on top of the shared conf.
+- **`test_static_rules.py`**: an AST scan of the **whole package**:
+  - no Python UDFs and no `repartition(1)` anywhere;
+  - no `expr` / `selectExpr` / `sql`, no direct writes (`write`, `save`, `mode`, …)
+    and no `overwrite` in `gold/`;
+  - every `createIfNotExists` passes `addColumns(<*_SCHEMA>)`;
+  - every function that runs a MERGE calls `assert_columns_match`.
 
 ### 2. Transforms (local Spark, in-memory)
 - **`test_bronze_transform.py`**, using v1, v2, malformed JSON, multi-byte UTF-8 and a
@@ -97,8 +117,18 @@ Shared helpers:
   - Precedence picks a single primary code.
   - Duplicate JSON keys and `extra_metrics` key collisions don't throw.
   - `dedup_latest` breaks ties by `ingested_at`, then partition, then offset.
-- **Both files** check for no Python UDF markers in the analyzed, optimized or executed
-  plans. They also AST-ban UDF registration in `bronze/`, and `udf` / `expr` /
+- **`test_gold_transform.py`**
+  - Known geohashes: Bourne `drmv3`, London `gcpvj` and the WGS 84 corners. 500 random
+    points match the reference encoder.
+  - Hourly windows: start inclusive, end exclusive.
+  - **Aggregation math**: a multi-device batch with overlapping timestamps and NULL
+    metrics equals a separately written PySpark rollup, column by column. One window is
+    also checked by hand.
+  - An affected window with no Silver rows comes back with NULL metrics, which means
+    delete.
+  - No Python UDF markers in the plans.
+- **Both Bronze and Silver files** check for no Python UDF markers in the analyzed,
+  optimized or executed plans. They also AST-ban UDF registration in `bronze/`, and `udf` / `expr` /
   `selectExpr` / `sql` in `silver/` and `contracts/`.
 
 ### 3. Local Delta streaming (`tmp_path`, `trigger(availableNow=True)`)
@@ -129,6 +159,27 @@ Shared helpers:
     - existing Parquet files are not rewritten;
     - session autoMerge stays `false`.
   - **Backpressure:** `maxFilesPerTrigger=1` over 3 Bronze commits gives 3 micro-batches.
+  - Silver has `delta.enableChangeDataFeed=true`.
+- **`test_gold_delta_stream.py`**: Silver is seeded with the real Silver MERGE, and the
+  real Gold query reads its change feed.
+  - **Layout:** `detail()` shows `clusteringColumns == [device_type, geohash_prefix]`,
+    no partition columns, the Iceberg-compat properties, and the features
+    `clustering` / `columnMapping` / `icebergCompatV2` without `deletionVectors`.
+  - **Idempotency:**
+    - a re-run with the same checkpoint makes no new Gold version;
+    - a fresh-checkpoint replay leaves every row's metrics and `updated_at` unchanged,
+      with MERGE metrics of 0 updated, 0 inserted and 0 deleted.
+  - **Only affected windows:**
+    - a new hour inserts one row from a one-row MERGE source; existing rows are
+      byte-identical;
+    - a late reading recomputes its whole hour (count 3 → 4; avg, min and max over all 4
+      readings; equal to a manual rollup of Silver), and the other hour is untouched;
+    - an update that moves a reading recomputes both windows and deletes the one left
+      empty.
+  - **`_delta_log`:** only `CREATE TABLE` + `MERGE`, never `Overwrite`; MERGE predicates
+    carry literal `window_start` bounds.
+  - A Silver table without a change feed fails fast with `SilverChangeFeedDisabledError`.
+  - **End to end:** Bronze → Silver → Gold with the v1, v2 and tombstone examples.
 
 ### 4. Integration (`tests/integration/`, `@pytest.mark.integration`)
 These tests run against the live Compose `kafka` + `rustfs`.
@@ -166,6 +217,15 @@ optional for tests.
    - zero silent loss.
 4. Re-runs with the same checkpoint and checks that no commits are added.
 
+**`test_gold_rustfs.py`**
+
+1. Produces readings for two device types across two hours.
+2. Runs Bronze, then Silver, then Gold on RustFS.
+3. Asserts:
+   - Liquid Clustering in `detail()`, with no partition columns;
+   - `GOLD_SCHEMA`, the windows, the Bourne geohash, and the rollup values.
+4. Re-runs Gold with the same checkpoint and checks that no commit is added.
+
 ## Troubleshooting
 
 | Symptom | Cause / fix |
@@ -175,4 +235,5 @@ optional for tests.
 | `Missing required environment variable(s)…` in integration | Export `.env`: `set -a && source .env && set +a` (the `--integration` flag does this) |
 | `Kafka unreachable` / `RustFS unreachable` | Start the stack: `docker compose up -d --wait kafka rustfs` |
 | `-m integration` selects 0 tests | Run from the repo root so `pyproject.toml` is picked up |
-| `telemetry-silver: command not found` | Re-run `uv pip install -e '.[dev]'` to register new console scripts |
+| `telemetry-silver` / `telemetry-gold: command not found` | Re-run `uv pip install -e '.[dev]'` to register new console scripts |
+| `SilverChangeFeedDisabledError` | Silver was created before M2; rebuild it ([gold-aggregation.md §7](gold-aggregation.md#7-operations)) |

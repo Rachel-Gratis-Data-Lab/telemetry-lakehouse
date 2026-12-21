@@ -138,6 +138,12 @@ WHEN NOT MATCHED THEN INSERT *
 `kafka_offset`), after deduplicating on those keys inside the batch. A Bronze replay
 never duplicates quarantined rows.
 
+**Change Data Feed.** `ensure_silver_table` creates Silver with
+`delta.enableChangeDataFeed=true`. Every MERGE therefore also records which rows it
+inserted or updated, with pre- and post-images. Gold streams that feed to find the hourly
+windows it must recompute (see [gold-aggregation.md](gold-aggregation.md)). The DLQ has
+no change feed.
+
 **Idempotent retries.** Each batch makes two Delta commits, and both MERGEs are
 idempotent. A batch retried after a crash, or a full replay with a fresh checkpoint,
 leaves both tables unchanged. The tests check this.
@@ -193,6 +199,14 @@ telemetry-silver --available-now   # drain current Bronze data, then exit
 - **Re-running Silver logic.** Bronze holds every record, so a fixed validation rule can
   be applied by replaying with a fresh checkpoint. Records already in the DLQ stay there,
   because the DLQ is insert-only.
+- **Silver tables created before M2 have no Change Data Feed.** `createIfNotExists`
+  doesn't change an existing table's properties, and `telemetry-gold` refuses to start
+  against such a table.
+  - Rebuild it: stop `telemetry-silver`, then delete the Silver and DLQ tables and the
+    Silver checkpoint.
+  - Run `telemetry-silver --available-now`, which replays Bronze.
+  - Then reset the Gold checkpoint, as described in
+    [gold-aggregation.md §7](gold-aggregation.md#7-operations).
 
 ## 8. Known limitations / next steps
 

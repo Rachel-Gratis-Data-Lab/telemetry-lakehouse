@@ -68,6 +68,10 @@ def test_layout_paths(storage: StorageSettings) -> None:
     assert table_path(storage, TableLayout.DLQ) == "s3a://sentinel-bucket/dlq/telemetry"
     assert table_path(storage, "/_it/abc/bronze/") == "s3a://sentinel-bucket/_it/abc/bronze"
     assert checkpoint_path(storage, TableLayout.SILVER) == "/sentinel/checkpoints/silver/telemetry"
+    assert table_path(storage, TableLayout.GOLD) == "s3a://sentinel-bucket/gold/telemetry_hourly"
+    assert (
+        checkpoint_path(storage, TableLayout.GOLD) == "/sentinel/checkpoints/gold/telemetry_hourly"
+    )
 
 
 def test_s3a_package_is_hadoop_aws() -> None:

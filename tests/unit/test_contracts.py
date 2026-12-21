@@ -24,6 +24,14 @@ from telemetry_lakehouse.contracts import (
     DLQ_SCHEMA,
     FAILURE_PRECEDENCE,
     FAILURE_STAGE_OF,
+    GEOHASH_BASE32,
+    GEOHASH_PRECISION,
+    GOLD_CLUSTER_BY,
+    GOLD_KEY,
+    GOLD_METRIC_COLUMNS,
+    GOLD_SCHEMA,
+    GOLD_TABLE_PROPERTIES,
+    GOLD_WINDOW_DURATION,
     KNOWN_METRIC_KEYS,
     KNOWN_TOP_LEVEL_KEYS,
     SILVER_SCHEMA,
@@ -75,6 +83,31 @@ SPEC_DLQ_SCHEMA = StructType(
     ]
 )
 
+SPEC_GOLD_SCHEMA = StructType(
+    [
+        StructField("device_type", StringType(), nullable=False),
+        StructField("geohash_prefix", StringType(), nullable=False),
+        StructField("window_start", TimestampType(), nullable=False),
+        StructField("window_end", TimestampType(), nullable=False),
+        StructField("event_count", LongType(), nullable=False),
+        StructField("distinct_device_count", LongType(), nullable=False),
+        StructField("avg_battery_pct", DoubleType(), nullable=True),
+        StructField("min_battery_pct", DoubleType(), nullable=True),
+        StructField("avg_signal_rssi_dbm", DoubleType(), nullable=True),
+        StructField("avg_temperature_c", DoubleType(), nullable=True),
+        StructField("min_temperature_c", DoubleType(), nullable=True),
+        StructField("max_temperature_c", DoubleType(), nullable=True),
+        StructField("avg_humidity_pct", DoubleType(), nullable=True),
+        StructField("min_humidity_pct", DoubleType(), nullable=True),
+        StructField("max_humidity_pct", DoubleType(), nullable=True),
+        StructField("avg_pressure_hpa", DoubleType(), nullable=True),
+        StructField("avg_wind_speed_mps", DoubleType(), nullable=True),
+        StructField("max_wind_speed_mps", DoubleType(), nullable=True),
+        StructField("max_event_timestamp", TimestampType(), nullable=False),
+        StructField("updated_at", TimestampType(), nullable=False),
+    ]
+)
+
 BAD_GEO_JSON = (
     '{"schema_version":"1.0","event_id":"evt_bad_geo","device_id":"stn-0099",'
     '"device_type":"weather_station","event_timestamp":"2026-12-20T14:25:00Z",'
@@ -86,7 +119,13 @@ def test_schemas_are_imported_from_contracts() -> None:
     """Every schema import goes to ``telemetry_lakehouse.contracts``."""
     package_dir = Path(telemetry_lakehouse.__file__).parent
     tests_dir = Path(__file__).parents[1]
-    schema_names = {"BRONZE_SCHEMA", "KAFKA_SOURCE_SCHEMA", "SILVER_SCHEMA", "DLQ_SCHEMA"}
+    schema_names = {
+        "BRONZE_SCHEMA",
+        "KAFKA_SOURCE_SCHEMA",
+        "SILVER_SCHEMA",
+        "DLQ_SCHEMA",
+        "GOLD_SCHEMA",
+    }
     for path in [*package_dir.rglob("*.py"), *tests_dir.rglob("*.py")]:
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.ImportFrom) and node.module:
@@ -100,6 +139,24 @@ def test_schemas_are_imported_from_contracts() -> None:
 def test_silver_and_dlq_schemas_match_spec() -> None:
     assert SILVER_SCHEMA == SPEC_SILVER_SCHEMA
     assert DLQ_SCHEMA == SPEC_DLQ_SCHEMA
+
+
+def test_gold_schema_and_layout_match_spec() -> None:
+    assert GOLD_SCHEMA == SPEC_GOLD_SCHEMA
+    names = GOLD_SCHEMA.fieldNames()
+    assert GOLD_KEY == ("device_type", "geohash_prefix", "window_start", "window_end")
+    assert set(GOLD_KEY) <= set(names)
+    assert GOLD_CLUSTER_BY == ("device_type", "geohash_prefix")
+    assert all(not GOLD_SCHEMA[c].nullable for c in (*GOLD_KEY, *GOLD_CLUSTER_BY))
+    # Every column except the key and updated_at decides whether a window changed.
+    assert set(GOLD_METRIC_COLUMNS) == set(names) - set(GOLD_KEY) - {"updated_at"}
+    assert GOLD_TABLE_PROPERTIES["delta.columnMapping.mode"] == "name"
+    assert GOLD_TABLE_PROPERTIES["delta.enableIcebergCompatV2"] == "true"
+    assert GOLD_TABLE_PROPERTIES["delta.enableDeletionVectors"] == "false"
+    assert len(GEOHASH_BASE32) == 32 and len(set(GEOHASH_BASE32)) == 32
+    assert not set("ailo") & set(GEOHASH_BASE32)
+    assert GEOHASH_PRECISION == 5
+    assert GOLD_WINDOW_DURATION == "1 hour"
 
 
 def test_assert_columns_match_ignores_nullability_only() -> None:

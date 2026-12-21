@@ -239,6 +239,10 @@ def test_delta_log_shows_merge_not_overwrite(spark: SparkSession, tmp_path: Path
     append_bronze(spark, paths.bronze, [BronzeRow(_event("late", -30, 1.0), offset=100)])
     run_silver(spark, paths)
 
+    # Silver records a Change Data Feed for Gold.
+    silver_detail = DeltaTable.forPath(spark, paths.silver).detail().collect()[0]
+    assert silver_detail.properties.get("delta.enableChangeDataFeed") == "true"
+
     for path in (paths.silver, paths.dlq):
         assert (Path(path) / "_delta_log" / "00000000000000000000.json").is_file()
         history = DeltaTable.forPath(spark, path).history().collect()

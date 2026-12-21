@@ -26,4 +26,10 @@ SILVER_ENV: dict[str, str] = {
     "SPARK_MAX_FILES_PER_TRIGGER": "10",
 }
 
+GOLD_ENV: dict[str, str] = {
+    **STORAGE_ENV,
+    "SPARK_MASTER": "local[2]",
+    "SPARK_MAX_FILES_PER_TRIGGER": "10",
+}
+
 SECRET_VALUES: tuple[str, ...] = ("sentinel-access-key", "sentinel-secret-key")

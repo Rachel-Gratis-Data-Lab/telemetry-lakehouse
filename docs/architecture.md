@@ -6,6 +6,7 @@ operations live in the layer docs:
 
 - [bronze-ingest.md](bronze-ingest.md)
 - [silver-reconciliation.md](silver-reconciliation.md)
+- [gold-aggregation.md](gold-aggregation.md)
 
 Tests are described in [testing.md](testing.md).
 
@@ -26,7 +27,8 @@ Showcase Project #1 implements a zero-data-loss streaming telemetry lakehouse on
 | Local stack (Compose, Terraform/LocalStack) | ✅ M0 | §4 |
 | Bronze raw ingest (Kafka → Delta on RustFS) | ✅ M1 | [bronze-ingest.md](bronze-ingest.md) |
 | Silver reconciliation + DLQ (Bronze Delta → Silver/DLQ Delta) | ✅ M1 | [silver-reconciliation.md](silver-reconciliation.md) |
-| Gold serving, PostGIS sink, DuckDB UniForm | ⏳ M2 (planned) | — |
+| Gold hourly rollups (Silver CDF → Gold Delta, Liquid Clustering, Iceberg-compatible) | ✅ M2 | [gold-aggregation.md](gold-aggregation.md) |
+| PostGIS sink, DuckDB zero-copy read check | ⏳ M2 (planned) | — |
 | Test tiers and `scripts/verify.sh` | ✅ | [testing.md](testing.md) |
 
 ## 3. Data Flow (Medallion Architecture)
@@ -41,16 +43,21 @@ Showcase Project #1 implements a zero-data-loss streaming telemetry lakehouse on
   Silver: parse + validate ─┬─► Silver Delta  (MERGE INTO, one row per          ✅
                             │                  device_id + event_timestamp)
                             └─► DLQ Delta     (one failure code, raw payload intact)
+            │  Change Data Feed readStream, maxFilesPerTrigger
+            ▼
+  Gold: hourly rollups by device_type × geohash_prefix (MERGE INTO,              ✅
+        affected windows only), Liquid Clustering, IcebergCompatV2
             │
             ▼
-  Gold: Liquid Clustering, Delta UniForm → DuckDB, PostGIS sink            ⏳
+  DuckDB zero-copy read, PostGIS sink                                       ⏳
 ```
 
 Exactly-once at every hop comes from the same three pieces: a Spark checkpoint per
-streaming query, Delta's transactional commits, and (at Silver) idempotent MERGEs.
+streaming query, Delta's transactional commits, and (at Silver and Gold) idempotent
+MERGEs.
 
 ### Design decisions
-*Both approved 2026-12-20.*
+*The first two approved 2026-12-20; the last two 2026-12-21.*
 
 - **Validation happens at Silver, not Bronze.** Bronze is a byte-faithful landing zone.
   - Parsing at Bronze would let a bad parse or contract bug lose data before it is
@@ -66,6 +73,21 @@ streaming query, Delta's transactional commits, and (at Silver) idempotent MERGE
   - A `FUTURE_EVENT_TIMESTAMP` rule quarantines broken clocks.
   - Full rationale:
     [silver-reconciliation.md §4](silver-reconciliation.md#why-there-is-no-watermark-or-rocksdb-state-at-silver).
+- **Gold recomputes affected windows from Silver's Change Data Feed.** Silver is
+  MERGE-updated, so a plain Delta stream of it would fail on update commits, and
+  `skipChangeCommits` would skip whole MERGEs, inserts included.
+  - Silver has `delta.enableChangeDataFeed=true`. Gold streams the feed and recomputes
+    every window touched by an insert, an update pre-image or an update post-image, using
+    all Silver rows in that window.
+  - Like Silver, Gold is stateless: no watermark, so late readings of any age update
+    their hour.
+  - Details: [gold-aggregation.md §4](gold-aggregation.md#4-incremental-recompute-and-merge-semantics).
+- **Gold is Iceberg-compatible but UniForm is off.** In Delta 3.3 OSS, UniForm Iceberg
+  metadata is generated only for metastore-registered tables, and every table here is
+  path-based.
+  - Gold sets `delta.enableIcebergCompatV2` and name column mapping, but not
+    `delta.universalFormat.enabledFormats`.
+  - Details: [gold-aggregation.md §5](gold-aggregation.md#5-table-layout-liquid-clustering-and-iceberg-compatibility).
 
 ## 4. Local Infrastructure & Storage
 
@@ -110,6 +132,7 @@ checkpoint subdirectory reuses the prefix of the table it owns.
 | `BRONZE` | `s3a://${RUSTFS_BUCKET}/bronze/telemetry_raw/` | `${SPARK_CHECKPOINT_DIR}/bronze/telemetry_raw` |
 | `SILVER` | `s3a://${RUSTFS_BUCKET}/silver/telemetry/` | `${SPARK_CHECKPOINT_DIR}/silver/telemetry` (the one Silver+DLQ query) |
 | `DLQ` | `s3a://${RUSTFS_BUCKET}/dlq/telemetry/` | — (written by the Silver query) |
+| `GOLD` | `s3a://${RUSTFS_BUCKET}/gold/telemetry_hourly/` | `${SPARK_CHECKPOINT_DIR}/gold/telemetry_hourly` |
 | — | `s3a://${RUSTFS_BUCKET}/_it/<run_id>/` | Integration-test tables; deleted after each test |
 
 Every layer's settings class composes `StorageSettings`, which holds:
@@ -148,12 +171,12 @@ in code for endpoints or credentials. Each settings class reads its variables wi
 | `RUSTFS_BUCKET` | `StorageSettings`, compose | Bucket holding Delta tables |
 | `AWS_REGION` | `StorageSettings`, compose | SigV4 signing region |
 | `SPARK_CHECKPOINT_DIR` | `StorageSettings` | Root of streaming checkpoints |
-| `SPARK_MASTER` | `BronzeSettings`, `SilverSettings` | e.g. `local[*]` |
+| `SPARK_MASTER` | `BronzeSettings`, `SilverSettings`, `GoldSettings` | e.g. `local[*]` |
 | `KAFKA_BOOTSTRAP_SERVERS` | `BronzeSettings` | Broker list |
 | `KAFKA_TELEMETRY_TOPIC` | `BronzeSettings` | Topic to subscribe to |
 | `KAFKA_CONSUMER_GROUP` | `BronzeSettings` | `kafka.group.id` (identification only; offsets live in the checkpoint) |
 | `KAFKA_MAX_OFFSETS_PER_TRIGGER` | `BronzeSettings` | Kafka backpressure cap per micro-batch (> 0) |
-| `SPARK_MAX_FILES_PER_TRIGGER` | `SilverSettings` | Bronze-source `maxFilesPerTrigger` cap per micro-batch (> 0) |
+| `SPARK_MAX_FILES_PER_TRIGGER` | `SilverSettings`, `GoldSettings` | `maxFilesPerTrigger` cap per micro-batch (> 0) on the Bronze source (Silver) and on the Silver change feed (Gold) |
 
 `.env` also carries LocalStack, PostgreSQL, `KAFKA_DLQ_TOPIC` and `DELTA_WAREHOUSE_DIR`,
 which the pipeline does not use yet. The DLQ is a Delta table, not a Kafka topic.
@@ -165,7 +188,9 @@ src/telemetry_lakehouse/
 ├── storage.py       StorageSettings, require_env, delta_s3a_spark_conf, s3a_packages,
 │                    TableLayout, table_path, checkpoint_path
 ├── contracts/
-│   ├── schemas.py   BRONZE_SCHEMA, KAFKA_SOURCE_SCHEMA, KNOWN_TELEMETRY_SCHEMA, SILVER_SCHEMA, DLQ_SCHEMA
+│   ├── schemas.py   BRONZE_SCHEMA, KAFKA_SOURCE_SCHEMA, KNOWN_TELEMETRY_SCHEMA, SILVER_SCHEMA,
+│   │                DLQ_SCHEMA, GOLD_SCHEMA (+ SILVER_KEY, DLQ_KEY, GOLD_KEY)
+│   ├── gold.py      Gold clustering columns, table properties, window, geohash constants
 │   ├── failures.py  FailureStage / FailureReason codes + precedence
 │   └── telemetry.py Pydantic v1/v2 payload models, WGS 84 bounds, future-skew limit
 ├── bronze/
@@ -178,7 +203,14 @@ src/telemetry_lakehouse/
 │   ├── transform.py parse_bronze, classify, to_silver, to_dlq, dedup_latest
 │   ├── merge.py     Silver upsert MERGE, DLQ insert-only MERGE, foreachBatch handler
 │   └── pipeline.py  Bronze readStream → foreachBatch; `telemetry-silver` CLI
-└── gold/            (planned)
+└── gold/
+    ├── config.py    GoldSettings (storage + master + maxFilesPerTrigger), CDF source options
+    ├── session.py   SparkSession factory (+ hadoop-aws package)
+    ├── transform.py geohash_prefix, to_gold_input, affected_windows, aggregate_windows,
+    │                recompute_affected
+    ├── merge.py     ensure_gold_table (clusterBy + Iceberg compat), merge_gold,
+    │                Silver CDF guard, foreachBatch handler
+    └── pipeline.py  Silver CDF readStream → foreachBatch; `telemetry-gold` CLI
 tests/
 ├── unit/            fast, container-free (see testing.md)
 └── integration/     live Kafka + RustFS (`pytest -m integration`)
@@ -191,7 +223,7 @@ tests/
 | Python | ≥ 3.11 (dev: 3.12) | |
 | JDK | 17 | Required by PySpark; not a pip dependency |
 | PySpark | `>=3.5.3,<3.6` | Spark 3.5 / Scala 2.12 |
-| delta-spark | `>=3.3,<3.4` | Delta Lake 3.x (≥ 3.2 needed for `withSchemaEvolution()`) |
+| delta-spark | `>=3.3,<3.4` | Delta Lake 3.x (≥ 3.2 needed for `withSchemaEvolution()` and `DeltaTableBuilder.clusterBy()`); `delta-iceberg` is deliberately not used (see [gold-aggregation.md §5](gold-aggregation.md#5-table-layout-liquid-clustering-and-iceberg-compatibility)) |
 | `spark-sql-kafka-0-10_2.12` | = installed PySpark version | Bronze only; pulled from Maven at session start |
 | `hadoop-aws` | 3.3.4 | Matches PySpark 3.5's bundled Hadoop |
 | confluent-kafka, boto3 | dev extra | Integration-test producer/admin and RustFS cleanup |

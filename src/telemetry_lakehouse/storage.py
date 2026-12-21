@@ -34,6 +34,7 @@ class TableLayout(StrEnum):
     BRONZE = "bronze/telemetry_raw"
     SILVER = "silver/telemetry"
     DLQ = "dlq/telemetry"
+    GOLD = "gold/telemetry_hourly"
 
 
 def require_env(

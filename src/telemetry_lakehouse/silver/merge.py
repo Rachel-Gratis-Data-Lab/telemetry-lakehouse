@@ -40,8 +40,19 @@ BatchHandler = Callable[[DataFrame, int], None]
 
 
 def ensure_silver_table(spark: SparkSession, table_path: str) -> None:
-    """Create the Silver Delta table with the explicit schema if it is absent."""
-    DeltaTable.createIfNotExists(spark).location(table_path).addColumns(SILVER_SCHEMA).execute()
+    """Create the Silver Delta table with the explicit schema if it is absent.
+
+    Change Data Feed is on so Gold can stream exactly which rows each MERGE
+    inserted or updated. An existing table keeps its properties (see
+    docs/silver-reconciliation.md §7 for rebuilding one created without CDF).
+    """
+    (
+        DeltaTable.createIfNotExists(spark)
+        .location(table_path)
+        .addColumns(SILVER_SCHEMA)
+        .property("delta.enableChangeDataFeed", "true")
+        .execute()
+    )
 
 
 def ensure_dlq_table(spark: SparkSession, table_path: str) -> None:
