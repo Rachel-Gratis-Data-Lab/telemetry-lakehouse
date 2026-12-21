@@ -10,7 +10,7 @@ from pyspark.sql import DataFrame
 
 import telemetry_lakehouse.bronze as bronze_pkg
 from telemetry_lakehouse.bronze.ingest import transform_to_bronze
-from telemetry_lakehouse.bronze.schema import BRONZE_SCHEMA
+from telemetry_lakehouse.contracts import BRONZE_SCHEMA
 
 KafkaDfFactory = Callable[..., DataFrame]
 

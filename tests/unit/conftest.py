@@ -9,7 +9,7 @@ import pytest
 from delta import configure_spark_with_delta_pip
 from pyspark.sql import DataFrame, SparkSession
 
-from telemetry_lakehouse.bronze.schema import KAFKA_SOURCE_SCHEMA
+from telemetry_lakehouse.contracts import KAFKA_SOURCE_SCHEMA
 
 V1_JSON = """{
   "schema_version": "1.0",

@@ -7,31 +7,25 @@ transactions, open-format interoperability, and local Infrastructure-as-Code.
 
 ## Architecture Overview
 
-- **Raw Ingestion & Backpressure (Bronze, implemented):** Kafka -> PySpark Structured
-  Streaming into an append-only Bronze table (Delta Lake 3.x on RustFS).
-  - **Strict envelope schema:** every Kafka record is kept with its payload unchanged in
-    `raw_payload`, including malformed JSON and tombstones. Nothing is parsed or dropped,
-    and the schema never evolves at Bronze.
-  - **Backpressure:** Kafka `maxOffsetsPerTrigger` caps each micro-batch.
-  - **Exactly-once:** the Spark checkpoint plus Delta's transactional streaming sink.
-- **Reconciliation & Quarantine (Silver, planned):**
-  - Parses `raw_payload` and validates the contract, including WGS 84 coordinates.
-  - Uses `withWatermark()` bounds with a RocksDB state store for late and out-of-order
-    events.
-  - Delta Lake `MERGE INTO` handles deduplication. Schema evolution (`mergeSchema`) is
-    allowed only during Silver promotion.
-  - Malformed, contract-failing and tombstone records go to a Dead-Letter Queue (DLQ)
-    Delta table.
-- **Serving & Interoperability:** Gold aggregations with Liquid Clustering (`clusterBy`),
-  a lightweight PostgreSQL + PostGIS spatial sink, and zero-copy Iceberg reads via
-  DuckDB UniForm.
-- **Local Infrastructure-as-Code (IaC):** Modular `/terraform` alongside Docker Compose
-  (Kafka, RustFS, LocalStack, PostgreSQL + PostGIS), with two local S3 targets:
-  - **LocalStack** (`:4566`, LocalStack Hobby auth token via `.env`) — Terraform/IaC
-    validation target only.
-  - **RustFS** (`:9000` S3 API, `:9001` console) — local S3-compatible storage for
-    Delta Lake tables and file inspection; the bucket is created idempotently by the
-    one-shot `rustfs-bucket-init` Compose service.
+- **Bronze (implemented):** Kafka → append-only Delta table on RustFS.
+  - Every record lands byte-for-byte, including malformed JSON and tombstones.
+  - Exactly-once delivery comes from the checkpoint plus Delta's transactional sink.
+  - → [docs/bronze-ingest.md](docs/bronze-ingest.md)
+- **Silver + DLQ (implemented):** Bronze Delta → validated, deduplicated Silver Delta via
+  `MERGE INTO`.
+  - Late events of any age reconcile without duplicates or stale overwrites.
+  - Every invalid record lands in a DLQ Delta table with a failure code and its raw
+    payload.
+  - Silver is deliberately stateless (no watermark), so late data is never dropped.
+  - → [docs/silver-reconciliation.md](docs/silver-reconciliation.md)
+- **Gold (planned):**
+  - Liquid Clustering (`clusterBy`) aggregations;
+  - a PostgreSQL + PostGIS spatial sink;
+  - zero-copy DuckDB reads via Delta UniForm.
+- **Local stack:** Docker Compose (Kafka, RustFS, LocalStack, PostgreSQL + PostGIS) plus
+  `terraform/`.
+  - RustFS stores the Delta tables.
+  - LocalStack is only the Terraform validation target.
 
 Full details: [docs/architecture.md](docs/architecture.md).
 
@@ -49,36 +43,36 @@ scripts/verify.sh --integration           # + live Kafka/RustFS end-to-end tests
 scripts/verify.sh --help
 ```
 
-- **Default:** runs unit tests and local Delta streaming smoke tests (in `tmp_path`),
-  then `ruff check` and `mypy`. Needs no containers.
-- **`--integration`:**
-  1. Runs the default checks first.
-  2. Starts `kafka` + `rustfs` with `docker compose up -d --wait`.
-  3. Runs the idempotent `rustfs-bucket-init`.
-  4. Exports `.env` and runs `pytest -m integration`.
+Run the pipeline locally:
 
-  The containers are left running; stop them with `docker compose stop kafka rustfs`.
-- The first Spark run downloads the Delta/Kafka/S3A jars from Maven Central into `~/.ivy2`.
+```bash
+set -a && source .env && set +a
+docker compose up -d --wait kafka rustfs && docker compose run --rm rustfs-bucket-init
+telemetry-bronze --available-now   # Kafka → Bronze
+telemetry-silver --available-now   # Bronze → Silver + DLQ
+scripts/show_tables.py             # row counts + rows of bronze, silver, dlq (--help for options)
+```
 
-Details: [docs/testing.md](docs/testing.md) · Bronze ingest: [docs/bronze-ingest.md](docs/bronze-ingest.md)
+Test tiers, isolation and troubleshooting: [docs/testing.md](docs/testing.md).
 
 ## Repository Layout
 
 - `AGENTS.md` — Concise project rules, commands, and non-negotiable invariants (linked from `CLAUDE.md`)
 - `docker-compose.yml` — Local stack: Kafka, RustFS (+ `rustfs-init`, `rustfs-bucket-init`), LocalStack, PostgreSQL + PostGIS
 - `terraform/` — Modular LocalStack IaC definitions
-- `src/telemetry_lakehouse/`
-  - `bronze/` — Kafka → Bronze Delta raw ingest (`schema.py`, `config.py`, `session.py`,
-    `ingest.py`); CLI `telemetry-bronze [--available-now]`
-  - `silver/`, `gold/`, `contracts/` — planned
-- `tests/`
-  - `unit/` — fast, container-free config, transform, and local Delta streaming smoke tests
-  - `integration/` — live Kafka + RustFS end-to-end tests (`pytest -m integration`)
-- `scripts/verify.sh` — Fast checks by default; `--integration` adds live-stack tests
-- `docs/`
-  - `architecture.md` — Architecture, storage topology, configuration, and dependencies
-  - `bronze-ingest.md` — Bronze contract, delivery semantics, running, and operations
-  - `testing.md` — Test tiers, markers, isolation/cleanup, and troubleshooting
+- `src/telemetry_lakehouse/`:
+  - `storage.py`: shared RustFS/S3A settings, Delta conf and table layout;
+  - `contracts/`: schemas, DLQ failure codes, payload models;
+  - `bronze/`, `silver/`: one package per layer;
+  - `gold/`: planned.
+
+  File-level layout: [docs/architecture.md §6](docs/architecture.md#6-code-layout).
+- `tests/`: `unit/` (container-free) and `integration/` (live Kafka + RustFS).
+- `scripts/verify.sh`: fast checks by default; `--integration` adds the live-stack tests.
+- `docs/`:
+  - `architecture.md`: data flow, design decisions, storage, configuration, dependencies;
+  - `bronze-ingest.md`, `silver-reconciliation.md`: layer contracts and operations;
+  - `testing.md`: test tiers and troubleshooting.
 
 ## Milestones & Roadmap
 
@@ -87,7 +81,7 @@ This project tracks delivery using GitHub Milestones (`M0`–`M2`) leading to a 
 | Milestone | Scope | Target | Exit Criteria |
 | :--- | :--- | :--- | :--- |
 | ✅ **M0 — Foundation & IaC Contract** | Docker Compose runtime (Kafka, RustFS, LocalStack, PostgreSQL/PostGIS), Terraform skeleton (`terraform/`), dual-store docs | Dec 18, 2026<br>✅ Done (Dec 19, 2026) | `docker compose config --quiet`, `terraform fmt -check -recursive`, `terraform validate` pass; smoke check verified |
-| 🔄 **M1 — Ingestion & Curation** | Kafka consumer, PySpark Bronze ingestion, Silver cleaning/deduplication (`MERGE INTO`, watermarking), DLQ quarantine | Dec 22, 2026<br>🔄 in progress | End-to-end streaming batch writes Delta tables & routes malformed tuples to DLQ |
+| 🔄 **M1 — Ingestion & Curation** | Kafka consumer, PySpark Bronze ingestion, Silver cleaning/deduplication (`MERGE INTO`), DLQ quarantine | Dec 22, 2026<br>🔄 in progress | End-to-end streaming batch writes Delta tables & routes malformed tuples to DLQ |
 | **M2 — Serving & Verification** | Gold aggregations, PostGIS spatial sink, `pytest` schema/contract tests, DuckDB UniForm read check | Dec 23, 2026 | Contract suite green; zero-copy DuckDB reads and spatial queries verified |
 | **v1.0.0 — Tagged Release** | Release polish, CI/CD checks, reproducible runbook, tagged GitHub Release | Mid-Jan 2027 | Tagged `v1.0.0` with clean local reproduction steps |
 

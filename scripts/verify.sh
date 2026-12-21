@@ -28,9 +28,9 @@ cd "$(dirname "$0")/.."
 echo "==> pytest (unit + local Delta smoke)"
 .venv/bin/pytest
 echo "==> ruff"
-.venv/bin/ruff check src tests
+.venv/bin/ruff check src tests scripts
 echo "==> mypy"
-.venv/bin/mypy src tests
+.venv/bin/mypy src tests scripts
 
 if [[ "$integration" == true ]]; then
   if [[ ! -f .env ]]; then

@@ -1,6 +1,9 @@
 # Bronze Raw Ingest — Kafka → Delta Lake on RustFS
 
-Module: `telemetry_lakehouse.bronze` · CLI: `telemetry-bronze` · Status: M1 first slice
+Module: `telemetry_lakehouse.bronze` · CLI: `telemetry-bronze` · Status: M1
+
+Shared storage, configuration and dependencies are described in
+[architecture.md](architecture.md) §4–§7.
 
 Bronze lands every Kafka record from `KAFKA_TELEMETRY_TOPIC` into an append-only Delta
 Lake 3.x table, keeping the record exactly as it arrived. It never parses, validates,
@@ -8,7 +11,7 @@ filters or reshapes the payload; that is Silver's job.
 
 ## 1. Contract
 
-### `BRONZE_SCHEMA` (`bronze/schema.py`)
+### `BRONZE_SCHEMA` (`contracts/schemas.py`)
 
 | Column | Type | Nullable | Source |
 |---|---|---|---|
@@ -20,8 +23,12 @@ filters or reshapes the payload; that is Silver's job.
 | `kafka_timestamp` | timestamp | yes | Kafka record timestamp |
 | `ingested_at` | timestamp | no | `current_timestamp()` at micro-batch time |
 
-`(kafka_topic, kafka_partition, kafka_offset)` uniquely identifies a Bronze row and is
-the natural deduplication key for Silver.
+`(kafka_topic, kafka_partition, kafka_offset)` uniquely identifies a Kafka record:
+
+- The DLQ uses it as its insert-only MERGE key.
+- Silver deduplicates on the business key (`device_id`, `event_timestamp`), which also
+  collapses Bronze replays of the same event. See
+  [silver-reconciliation.md](silver-reconciliation.md).
 
 ### Guarantees
 
@@ -57,18 +64,17 @@ kafka_source_options                  ensure_bronze_table (createIfNotExists, ex
 
 | Function | Responsibility |
 |---|---|
-| `BronzeSettings.from_env()` | Read + validate env vars; error names every missing variable |
-| `build_spark_conf(settings)` | Delta extensions/catalog, schema auto-merge off, S3A → RustFS (path-style, SigV4 creds, SSL from endpoint scheme) |
+| `BronzeSettings.from_env()` | `storage: StorageSettings` plus the Kafka and `SPARK_MASTER` variables |
 | `kafka_source_options(settings, …)` | `subscribe`, `kafka.bootstrap.servers`, `kafka.group.id`, `maxOffsetsPerTrigger`, `startingOffsets=earliest`, `failOnDataLoss=true` |
-| `build_spark_session(settings, …)` | `SparkSession` via `configure_spark_with_delta_pip`, adding the Kafka and `hadoop-aws` packages |
+| `build_spark_session(settings, …)` | Shared `delta_s3a_spark_conf()` via `configure_spark_with_delta_pip`, adding the Kafka and `hadoop-aws` packages |
 | `transform_to_bronze(df)` | Kafka-shaped DataFrame → `BRONZE_SCHEMA` |
 | `ensure_bronze_table(spark, path)` | `DeltaTable.createIfNotExists(...).addColumns(BRONZE_SCHEMA)` |
 | `write_bronze_stream(df, path, ckpt, …)` | Schema assertion; `format("delta")`, `outputMode("append")`, checkpoint, optional `availableNow` trigger |
 | `run_bronze_ingest(spark, settings, …)` | Wires the above; `topic`, `consumer_group`, `table_path`, `checkpoint_path` are overridable (tests use this) |
 
 ### Defaults
-- Table: `s3a://${RUSTFS_BUCKET}/bronze/telemetry_raw`
-- Checkpoint: `${SPARK_CHECKPOINT_DIR}/bronze/telemetry_raw`
+- Table and checkpoint: `TableLayout.BRONZE` (see
+  [architecture.md §4](architecture.md#storage-layout-and-shared-settings-telemetry_lakehousestorage))
 - Starting offsets for a new checkpoint: `earliest`
 
 ## 3. Delivery Semantics
@@ -100,22 +106,15 @@ telemetry-bronze --available-now   # drain everything currently in Kafka, then e
 
 ## 5. Operations
 
-- **The checkpoint is the source of truth for progress.** It is local
-  (`./checkpoints/`), while the table lives in RustFS. If you delete the checkpoint and
-  keep the table, the next run replays from `earliest` and **appends duplicates** to
-  Bronze. Silver must therefore deduplicate on
-  `(kafka_topic, kafka_partition, kafka_offset)`. To start fresh, delete the checkpoint
-  and the table prefix together.
+- **Deleting the checkpoint duplicates Bronze rows.** If you delete the checkpoint and
+  keep the table, the next run replays from `earliest` and **appends duplicates**.
+  - Silver absorbs them: neither of its MERGEs ever duplicates a row.
+  - To start fresh, delete the checkpoint and the table prefix together.
 - **Schema changes are deliberate.** Changing `BRONZE_SCHEMA` needs a new table, or
   an explicit Delta `ALTER`, plus a new checkpoint. Auto-merge is off on purpose.
-- **Jars.** The first session start downloads Delta, `spark-sql-kafka-0-10` and
-  `hadoop-aws` from Maven Central into `~/.ivy2`.
 
 ## 6. Known Limitations / Next Steps
 
-- No DLQ at Bronze by design: malformed payloads and tombstones go to the DLQ during
-  Silver promotion.
+- No DLQ at Bronze by design (see the design decisions in
+  [architecture.md §3](architecture.md#design-decisions)).
 - No in-repo continuous-run supervision (restart on failure, metrics export) yet.
-- `BRONZE_SCHEMA` may move to `contracts/` once Silver contracts exist.
-- The Delta log store is Delta's default for `s3a` (safe for a single driver). That is
-  correct for this local stack; multi-writer setups would need a coordinated log store.
