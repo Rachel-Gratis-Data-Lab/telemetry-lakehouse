@@ -206,7 +206,7 @@ telemetry-silver --available-now   # drain current Bronze data, then exit
     Silver checkpoint.
   - Run `telemetry-silver --available-now`, which replays Bronze.
   - Then reset the Gold checkpoint, as described in
-    [gold-aggregation.md §7](gold-aggregation.md#7-operations).
+    [gold-aggregation.md §8](gold-aggregation.md#8-operations).
 
 ## 8. Known limitations / next steps
 

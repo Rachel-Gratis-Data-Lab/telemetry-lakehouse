@@ -26,6 +26,8 @@ dev = [
     "confluent-kafka>=2.5",
     # Integration tests only: bootstrap RustFS bucket and clean up test prefixes.
     "boto3>=1.34",
+    # Tests only: zero-copy Delta reads of Gold via DuckDB's `delta` extension.
+    "duckdb>=2.0,<3",
 ]
 
 [project.scripts]

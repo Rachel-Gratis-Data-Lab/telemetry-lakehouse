@@ -18,7 +18,10 @@
       "Bash(grep *)",
       "Bash(cat *)",
       "Bash(head *)",
-      "Bash(tail *)"
+      "Bash(tail *)",
+      "Bash(find *)",
+      "Bash(wc *)",
+      "Bash(xargs wc *)"
     ],
     "deny": [
       "Bash(git *)",
@@ -33,10 +36,10 @@
       "Bash(cat ./.env*)",
       "Bash(grep * .env*)",
       "Bash(head * .env*)",
-      "Bash(tail * .env*)"
-    ],
-    "ask": [
-      "Bash(*)"
+      "Bash(tail * .env*)",
+      "Bash(find * -delete*)",
+      "Bash(find * -exec*)",
+      "Bash(find * -ok*)"
     ]
   }
 }
