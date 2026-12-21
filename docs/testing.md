@@ -44,6 +44,35 @@ is still running (for example, from a debugger breakpoint).
 
 `verify.sh` also runs ruff and mypy over `scripts/`.
 
+## Continuous Integration (`.github/workflows/ci.yml`)
+
+GitHub Actions runs on every `pull_request` and on `push` to `main`. The token is
+read-only (`permissions: contents: read`). A newer push to the same PR or branch cancels
+the run in progress (`concurrency`).
+
+| Job | Steps | Needs |
+|---|---|---|
+| **Static / IaC checks** | `docker compose config --quiet`; `terraform -chdir=terraform fmt -check -recursive`; `terraform init -backend=false -lockfile=readonly` + `validate` | Terraform 1.17.3; no `.env` (every Compose variable has a default); no LocalStack |
+| **Python & Spark (`verify.sh`)** | Python from `.python-version`, Temurin JDK 17, `uv pip install -e '.[dev]'` into `.venv`, prefetch, then `bash scripts/verify.sh` (tiers 1–3 + ruff + mypy) | Network for the first download of jars and the extension |
+
+- **The integration tier (4) is not run in CI.** It needs the live Compose stack, and
+  running it in CI would need a LocalStack Hobby token stored as a secret. Run
+  `scripts/verify.sh --integration` locally before merging pipeline changes.
+- **Prefetch.** Before the tests, one step downloads the `delta-spark` jars (into
+  `~/.ivy2`) and DuckDB's `delta` extension (into `~/.duckdb/extensions`). It retries up
+  to 3 times. A network failure then fails this step with a clear name, not a test halfway
+  through.
+- **Caches:**
+  - uv's package cache, keyed on `pyproject.toml`;
+  - `~/.ivy2` + `~/.duckdb/extensions`, keyed on `pyproject.toml` with a prefix restore
+    key;
+  - Terraform providers (`TF_PLUGIN_CACHE_DIR`), keyed on `terraform/.terraform.lock.hcl`.
+
+  A warm run skips every download.
+- **Unpinned Python dependencies.** There is no `uv.lock`, so CI installs the newest
+  versions that `pyproject.toml` allows. A new ruff, mypy or library release can fail CI
+  even if the code did not change.
+
 ## Tiers and markers
 
 `pyproject.toml` sets `addopts = "-ra --strict-markers -m 'not integration'"`, so a plain
@@ -363,5 +392,7 @@ fixture fails with a hint if PostgreSQL is unreachable or lacks PostGIS.
 | `SpatialSchemaVersionError` | The PostgreSQL table was migrated by newer code; upgrade the checkout |
 | `SilverChangeFeedDisabledError` | Silver was created before M2; rebuild it ([gold-aggregation.md §8](gold-aggregation.md#8-operations)) |
 | `IO Error: Failed to download extension "delta"` | First `INSTALL delta` needs network access; run once online, then the extension is cached in `~/.duckdb/extensions` |
+| CI fails at *Prefetch Delta jars and DuckDB delta extension* | Maven Central or the DuckDB extension repository was unreachable for all 3 attempts; re-run the job |
+| CI *terraform init* fails with a lock-file error | `-lockfile=readonly` refuses to change the lock file: run `terraform -chdir=terraform init -upgrade` locally and commit `.terraform.lock.hcl` |
 | `connection has an unfinished result from execute()` | DuckDB 2.x keeps a result open after `fetchone()`; use `fetchall()` (see `duckdb_support.fetch_single_row`) |
 | `… schema drifted from its contract:` followed by a list | A written table or contract no longer matches its spec; each line names the column and the name/position/type/nullability difference |

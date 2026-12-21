@@ -1,0 +1,125 @@
+# ==============================================================================
+# Minimal CI: container-free checks only.
+#
+#   static  - docker compose config, terraform fmt/init/validate (no LocalStack needed)
+#   python  - scripts/verify.sh: pytest (unit + contracts + local Delta + local DuckDB),
+#             ruff, mypy
+#
+# The live Kafka/RustFS/PostGIS suite (`scripts/verify.sh --integration`) is
+# deliberately NOT run here: it needs the Compose stack, and LocalStack needs a
+# Hobby auth token. Run it locally (see docs/testing.md).
+# ==============================================================================
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static:
+    name: Static / IaC checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TF_IN_AUTOMATION: "true"
+      TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.terraform-plugin-cache
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      # Every variable in docker-compose.yml has a ${VAR:-default}, so no .env is needed.
+      - name: docker compose config
+        run: docker compose config --quiet
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+
+      - name: Cache Terraform providers
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.TF_PLUGIN_CACHE_DIR }}
+          key: terraform-providers-${{ runner.os }}-${{ hashFiles('terraform/.terraform.lock.hcl') }}
+
+      - name: terraform fmt
+        run: terraform -chdir=terraform fmt -check -recursive
+
+      # init installs the providers pinned in the committed .terraform.lock.hcl.
+      - name: terraform init + validate
+        run: |
+          mkdir -p "$TF_PLUGIN_CACHE_DIR"
+          terraform -chdir=terraform init -backend=false -input=false -lockfile=readonly
+          terraform -chdir=terraform validate
+
+  python:
+    name: Python & Spark (verify.sh)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+
+      - name: Install .[dev] into .venv
+        run: |
+          uv venv --python "$(which python)"
+          uv pip install -e '.[dev]'
+
+      # Spark resolves the delta-spark jars into ~/.ivy2 on first start, and
+      # `INSTALL delta` downloads DuckDB's extension into ~/.duckdb.
+      - name: Cache Ivy jars and DuckDB extensions
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.ivy2
+            ~/.duckdb/extensions
+          key: jvm-duckdb-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
+          restore-keys: |
+            jvm-duckdb-${{ runner.os }}-
+
+      # Fetch both downloads up front, with retries, so a transient network error
+      # fails this step clearly instead of failing a test midway.
+      - name: Prefetch Delta jars and DuckDB delta extension
+        env:
+          PREFETCH: |
+            import duckdb
+            from delta import configure_spark_with_delta_pip
+            from pyspark.sql import SparkSession
+
+            duckdb.connect(":memory:").sql("INSTALL delta")
+            builder = SparkSession.builder.master("local[1]").config("spark.ui.enabled", "false")
+            configure_spark_with_delta_pip(builder).getOrCreate().stop()
+        run: |
+          for attempt in 1 2 3; do
+            if .venv/bin/python -c "$PREFETCH"; then exit 0; fi
+            echo "prefetch attempt $attempt failed; retrying" >&2
+            sleep $((attempt * 15))
+          done
+          exit 1
+
+      - name: scripts/verify.sh
+        run: bash scripts/verify.sh
