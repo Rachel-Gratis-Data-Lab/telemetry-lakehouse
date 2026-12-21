@@ -81,7 +81,7 @@ This project tracks delivery using GitHub Milestones (`M0`–`M2`) leading to a 
 | Milestone | Scope | Target | Exit Criteria |
 | :--- | :--- | :--- | :--- |
 | ✅ **M0 — Foundation & IaC Contract** | Docker Compose runtime (Kafka, RustFS, LocalStack, PostgreSQL/PostGIS), Terraform skeleton (`terraform/`), dual-store docs | Dec 18, 2026<br>✅ Done (Dec 19, 2026) | `docker compose config --quiet`, `terraform fmt -check -recursive`, `terraform validate` pass; smoke check verified |
-| ✅ **M1 — Ingestion & Curation** | Kafka consumer, PySpark Bronze ingestion, Silver cleaning/deduplication (`MERGE INTO`), DLQ quarantine | Dec 22, 2026<br>✅ (Dec 20, 2026) | End-to-end streaming batch writes Delta tables & routes malformed tuples to DLQ |
+| ✅ **M1 — Ingestion & Curation** | Kafka consumer, PySpark Bronze ingestion, Silver cleaning/deduplication (`MERGE INTO`), DLQ quarantine | Dec 22, 2026<br>✅ Done (Dec 20, 2026) | End-to-end streaming batch writes Delta tables & routes malformed tuples to DLQ |
 | 🔄 **M2 — Serving & Verification** | Gold aggregations, PostGIS spatial sink, `pytest` schema/contract tests, DuckDB UniForm read check | Dec 23, 2026<br>🔄 in progress | Contract suite green; zero-copy DuckDB reads and spatial queries verified |
 | **v1.0.0 — Tagged Release** | Release polish, CI/CD checks, reproducible runbook, tagged GitHub Release | Mid-Jan 2027 | Tagged `v1.0.0` with clean local reproduction steps |
 
