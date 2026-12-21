@@ -34,6 +34,11 @@ from telemetry_lakehouse.contracts import (
     GOLD_WINDOW_DURATION,
     KNOWN_METRIC_KEYS,
     KNOWN_TOP_LEVEL_KEYS,
+    POSTGIS_COLUMNS,
+    POSTGIS_KEY,
+    POSTGIS_PAYLOAD_COLUMNS,
+    POSTGIS_SINK_SCHEMA,
+    POSTGIS_SRID,
     SILVER_SCHEMA,
     FailureReason,
     FailureStage,
@@ -125,6 +130,7 @@ def test_schemas_are_imported_from_contracts() -> None:
         "SILVER_SCHEMA",
         "DLQ_SCHEMA",
         "GOLD_SCHEMA",
+        "POSTGIS_SINK_SCHEMA",
     }
     for path in [*package_dir.rglob("*.py"), *tests_dir.rglob("*.py")]:
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -157,6 +163,22 @@ def test_gold_schema_and_layout_match_spec() -> None:
     assert not set("ailo") & set(GEOHASH_BASE32)
     assert GEOHASH_PRECISION == 5
     assert GOLD_WINDOW_DURATION == "1 hour"
+
+
+def test_postgis_sink_schema_is_silver_projection() -> None:
+    silver = {f.name: f for f in SILVER_SCHEMA.fields}
+    for field in POSTGIS_SINK_SCHEMA.fields:
+        if field.name == "event_timestamp_us":
+            assert field.dataType == LongType() and not field.nullable
+            continue
+        assert field.dataType == silver[field.name].dataType, field.name
+        assert field.nullable == silver[field.name].nullable, field.name
+    assert POSTGIS_KEY == ("device_id",)
+    assert POSTGIS_SRID == 4326
+    assert POSTGIS_COLUMNS[:6] == (
+        "device_id", "device_type", "event_id", "event_timestamp", "latitude", "longitude",
+    )  # fmt: skip
+    assert set(POSTGIS_PAYLOAD_COLUMNS) == set(POSTGIS_COLUMNS) - {"device_id", "event_timestamp"}
 
 
 def test_assert_columns_match_ignores_nullability_only() -> None:

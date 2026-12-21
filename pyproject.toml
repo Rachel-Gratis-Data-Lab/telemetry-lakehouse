@@ -13,6 +13,8 @@ dependencies = [
     # Delta Lake 3.x is built against Spark 3.5 / Scala 2.12.
     "pyspark>=3.5.3,<3.6",
     "delta-spark>=3.3,<3.4",
+    # PostGIS spatial sink: native ON CONFLICT upserts and geometry SQL (psycopg v3).
+    "psycopg[binary]>=3.2,<4",
 ]
 
 [project.optional-dependencies]
@@ -30,6 +32,7 @@ dev = [
 telemetry-bronze = "telemetry_lakehouse.bronze.ingest:main"
 telemetry-silver = "telemetry_lakehouse.silver.pipeline:main"
 telemetry-gold = "telemetry_lakehouse.gold.pipeline:main"
+telemetry-postgis = "telemetry_lakehouse.gold.postgis.pipeline:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/telemetry_lakehouse"]
@@ -38,7 +41,7 @@ packages = ["src/telemetry_lakehouse"]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers -m 'not integration'"
 markers = [
-    "integration: requires live docker compose kafka + rustfs (run with `pytest -m integration`)",
+    "integration: requires live docker compose kafka + rustfs + postgres (run with `pytest -m integration`)",
 ]
 
 [[tool.mypy.overrides]]

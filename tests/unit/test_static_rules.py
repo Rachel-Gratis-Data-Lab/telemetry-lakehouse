@@ -3,7 +3,8 @@
 - no Python UDFs anywhere; no ``repartition(1)`` anywhere;
 - no SQL-string APIs and no direct (overwrite-capable) writes in ``gold/``;
 - every Delta table is created with an explicit ``*_SCHEMA`` contract;
-- every function that runs a Delta MERGE asserts its source against a contract.
+- every function that runs a Delta MERGE asserts its source against a contract;
+- the PostGIS sink never reprojects (no ``ST_Transform``): coordinates stay WGS 84.
 """
 
 from __future__ import annotations
@@ -17,7 +18,9 @@ import telemetry_lakehouse
 
 PACKAGE_DIR = Path(telemetry_lakehouse.__file__).parent
 SOURCES = sorted(PACKAGE_DIR.rglob("*.py"))
-GOLD_SOURCES = sorted((PACKAGE_DIR / "gold").glob("*.py"))
+# rglob: includes the gold/postgis/ sink subpackage.
+GOLD_SOURCES = sorted((PACKAGE_DIR / "gold").rglob("*.py"))
+POSTGIS_SOURCES = sorted((PACKAGE_DIR / "gold" / "postgis").glob("*.py"))
 
 UDF_NAMES = {"udf", "pandas_udf", "udtf"}
 SQL_STRING_APIS = {"expr", "selectExpr", "sql"}
@@ -38,8 +41,15 @@ def _attr_names(node: ast.AST) -> set[str]:
 
 def test_scan_covers_every_layer() -> None:
     layers = {p.parent.name for p in SOURCES}
-    assert {"bronze", "silver", "gold", "contracts"} <= layers
-    assert len(GOLD_SOURCES) >= 5
+    assert {"bronze", "silver", "gold", "contracts", "postgis"} <= layers
+    assert len(GOLD_SOURCES) >= 10
+    assert {p.name for p in POSTGIS_SOURCES} >= {
+        "config.py",
+        "ddl.py",
+        "transform.py",
+        "writer.py",
+        "pipeline.py",
+    }
 
 
 @pytest.mark.parametrize("path", SOURCES, ids=_rel)
@@ -78,6 +88,12 @@ def test_gold_uses_no_sql_strings_or_direct_writes(path: Path) -> None:
         if isinstance(n, ast.Constant) and isinstance(n.value, str)
     }
     assert "overwrite" not in literals, f"{_rel(path)} mentions overwrite mode"
+
+
+@pytest.mark.parametrize("path", POSTGIS_SOURCES, ids=_rel)
+def test_postgis_sink_never_reprojects(path: Path) -> None:
+    text = path.read_text(encoding="utf-8").lower()
+    assert "st_transform" not in text, f"{_rel(path)} reprojects with ST_Transform"
 
 
 @pytest.mark.parametrize("path", SOURCES, ids=_rel)

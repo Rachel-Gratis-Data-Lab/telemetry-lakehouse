@@ -1,12 +1,13 @@
-"""Fixtures for live-stack integration tests (docker compose: kafka + rustfs).
+"""Fixtures for live-stack integration tests (docker compose: kafka + rustfs + postgres).
 
 Run with:
-    docker compose up -d kafka rustfs-init rustfs
+    docker compose up -d --wait kafka rustfs postgres
     set -a && source .env && set +a
     pytest -m integration
 
 Every test gets an isolated Kafka topic, consumer group, RustFS prefix and
-local checkpoint directory, all removed on teardown.
+local checkpoint directory, all removed on teardown. PostGIS tests also get
+their own PostgreSQL schema ``it_<run_id>``, dropped on teardown.
 """
 
 from __future__ import annotations
@@ -17,15 +18,18 @@ from pathlib import Path
 from typing import Any
 
 import boto3
+import psycopg
 import pytest
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from confluent_kafka import KafkaException
 from confluent_kafka.admin import AdminClient, NewTopic
+from psycopg import sql
 from pyspark.sql import SparkSession
 
 from telemetry_lakehouse.bronze.config import BronzeSettings
 from telemetry_lakehouse.bronze.session import build_spark_session
+from telemetry_lakehouse.gold.postgis.config import PostgresSettings, connect
 from telemetry_lakehouse.storage import TableLayout, checkpoint_path, table_path
 
 from .support import TEST_TOPIC_PARTITIONS, IntegrationRun
@@ -143,3 +147,36 @@ def integration_run(
         finally:
             _delete_prefix(s3, run_settings.storage.rustfs_bucket, s3_prefix)
         # Checkpoint lives under tmp_path; pytest removes it.
+
+
+@pytest.fixture(scope="session")
+def postgres_settings() -> PostgresSettings:
+    """Live ``telemetry-postgres`` settings; fails with a hint if unset or unreachable."""
+    try:
+        settings = PostgresSettings.from_env()
+    except ValueError as exc:
+        pytest.fail(f"{exc}. Load .env first: `set -a && source .env && set +a`.")
+    try:
+        with connect(settings) as conn:
+            row = conn.execute(
+                "SELECT default_version FROM pg_available_extensions WHERE name = 'postgis'"
+            ).fetchone()
+    except psycopg.OperationalError as exc:
+        pytest.fail(
+            f"PostgreSQL unreachable at {settings.host}:{settings.port}: {exc}. "
+            "Is `docker compose up -d postgres` running?"
+        )
+    if row is None:
+        pytest.fail("PostGIS is not available in this PostgreSQL (expected postgis/postgis image)")
+    return settings
+
+
+@pytest.fixture()
+def pg_schema(postgres_settings: PostgresSettings) -> Iterator[str]:
+    """An isolated PostgreSQL schema ``it_<run_id>``, dropped (CASCADE) on teardown."""
+    schema = f"it_{uuid.uuid4().hex[:8]}"
+    try:
+        yield schema
+    finally:
+        with connect(postgres_settings) as conn:
+            conn.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema)))
