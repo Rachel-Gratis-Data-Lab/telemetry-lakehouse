@@ -180,7 +180,7 @@ The sink applies the DDL itself on every start, so `--init-only` is optional.
 - **Deleting the checkpoint** replays the current Silver snapshot (every row arrives as an
   `insert`). This is safe: identical rows are not rewritten and `updated_at` does not
   move. It re-reads all of Silver.
-- **Rebuilding Silver** (see [gold-aggregation.md §7](gold-aggregation.md#7-operations))
+- **Rebuilding Silver** (see [gold-aggregation.md §8](gold-aggregation.md#8-operations))
   also requires deleting `${SPARK_CHECKPOINT_DIR}/gold/postgis_spatial`, because Silver's
   history restarted.
 - **Resetting PostgreSQL** (`DROP TABLE telemetry_gold_spatial,

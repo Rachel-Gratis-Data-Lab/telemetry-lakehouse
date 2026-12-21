@@ -1,6 +1,6 @@
 ## Project Context
 Showcase Project #1 `telemetry-lakehouse`: Zero-data-loss telemetry lakehouse running on a $0 local stack
-(Docker Compose + LocalStack + Delta Lake 3.x + DuckDB UniForm + PostgreSQL + PostGIS).
+(Docker Compose + LocalStack + Delta Lake 3.x + DuckDB `delta` + PostgreSQL + PostGIS).
 
 ## Scope
 Assist with implementing and verifying the `telemetry-lakehouse` codebase under the constraints below.

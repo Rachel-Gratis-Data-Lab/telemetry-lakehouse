@@ -12,7 +12,7 @@
 Setup once:
 
 ```bash
-uv venv && uv pip install -e '.[dev]'   # pyspark, delta-spark, confluent-kafka, boto3, ...
+uv venv && uv pip install -e '.[dev]'   # pyspark, delta-spark, confluent-kafka, boto3, duckdb, ...
 java -version                            # must report 17
 cp .env.example .env                     # only needed for --integration
 ```
@@ -62,6 +62,18 @@ Shared helpers:
   - `seed_silver`, which uses the real Silver MERGE, so the change feed is real;
   - Gold stream runs and MERGE-metric helpers;
   - a textbook bisection geohash encoder, used only as a test reference.
+- `tests/unit/contract_support.py`:
+  - `schema_drift` / `assert_schema_matches`: a strict comparison of names, order,
+    types **and** nullability, reporting every difference per column. It ignores
+    `delta.columnMapping.*` metadata.
+  - `delta_log_schema`: the schema as persisted in `_delta_log` (`metaData.schemaString`).
+- `tests/unit/duckdb_support.py`:
+  - an in-memory DuckDB with `delta` loaded;
+  - `create_rustfs_secret` (from `StorageSettings`) and the `GOLD_SCHEMA` → DuckDB type map;
+  - exact Spark/DuckDB row and aggregate projections: timestamps as epoch µs, no
+    floating-point `sum`;
+  - scanned-file and zero-copy snapshot helpers.
+  - The integration tests import it, and `contract_support`, as `unit.*`.
 
 ### 1. Config and contracts (no Spark)
 - **`test_storage.py`**
@@ -86,9 +98,23 @@ Shared helpers:
     state-store settings.
 - **`test_contracts.py`**
   - No schema is imported from anywhere but `telemetry_lakehouse.contracts`.
-  - `SILVER_SCHEMA` and `DLQ_SCHEMA` match the specification.
-  - The Pydantic v1/v2 models accept the example payloads, reject the bad-geo example,
-    and agree with the `KNOWN_*` Spark schema keys.
+  - **Every** schema is pinned to a spec: names, order, types, nullability.
+    - `BRONZE`, `KAFKA_SOURCE`, `KNOWN_TELEMETRY` / `KNOWN_METRICS`;
+    - `SILVER`, `DLQ`, `GOLD`, `POSTGIS_SINK`.
+  - `SILVER_KEY` / `DLQ_KEY` / `GOLD_KEY` are pinned and NOT NULL.
+  - **Drift detection:** every schema × {rename, swap, retype, flip nullability, drop,
+    add} must fail with a message that names the column.
+  - **Lineage:**
+    - Kafka lineage columns have the same types in Bronze, Silver and DLQ.
+    - Silver's core columns are `KNOWN_TELEMETRY_SCHEMA`, flattened, with
+      `event_timestamp` as a timestamp.
+    - Every Gold `avg_/min_/max_<x>` comes from a numeric Silver `<x>`.
+  - **Pydantic `TelemetryV1` / `TelemetryV2`:**
+    - field types map exactly to `KNOWN_TELEMETRY_SCHEMA`;
+    - required model fields are exactly Silver's NOT NULL payload columns;
+    - v2 is v1 plus only `firmware_version` / `precipitation_mm`;
+    - the `schema_version` patterns separate v1 from v2;
+    - the models accept the example payloads and reject the bad-geo example.
   - Every `FailureReason` has a stage and a place in the precedence order.
   - `GOLD_SCHEMA` matches the specification. `GOLD_KEY`, the clustering columns, the
     table properties, the geohash alphabet and the window agree with it.
@@ -211,6 +237,24 @@ Shared helpers:
     carry literal `window_start` bounds.
   - A Silver table without a change feed fails fast with `SilverChangeFeedDisabledError`.
   - **End to end:** Bronze → Silver → Gold with the v1, v2 and tombstone examples.
+- **`test_written_table_contracts.py`**
+  - One run writes the tables through the real paths, with v1, v2, malformed JSON and a
+    tombstone:
+    - Bronze: append stream;
+    - Silver + DLQ: MERGEs;
+    - Gold: change-feed MERGE.
+  - For each table, `assert_schema_matches` checks the contract against both the Spark
+    read schema and the `_delta_log` persisted schema.
+  - Only Gold persists `delta.columnMapping.id` / `physicalName` (`col-…`) on every field.
+- **`test_gold_duckdb_read.py`** (DuckDB `delta` extension; the first run downloads it)
+  - The extension is loaded.
+  - `DESCRIBE` returns the logical `GOLD_SCHEMA` names in order, with mapped types. The
+    Parquet footers hold only `col-…` names.
+  - Rows and aggregates equal Spark's exactly.
+  - DuckDB scans exactly Spark's `inputFiles()`.
+  - The table tree (size, mtime, sha256) is unchanged, and no `metadata/` exists.
+  - After a late-reading MERGE, DuckDB follows the new snapshot, while a raw Parquet glob
+    over-counts.
 
 ### 4. Integration (`tests/integration/`, `@pytest.mark.integration`)
 These tests run against the live Compose `kafka` + `rustfs` + `postgres`
@@ -260,6 +304,19 @@ fixture fails with a hint if PostgreSQL is unreachable or lacks PostGIS.
    - `GOLD_SCHEMA`, the windows, the Bourne geohash, and the rollup values.
 4. Re-runs Gold with the same checkpoint and checks that no commit is added.
 
+**`test_gold_duckdb_rustfs.py`**
+
+1. Produces readings for two device types, two cells (Bourne, London) and three hours,
+   plus one malformed message. Some metrics are left NULL.
+2. Runs Bronze, then Silver + DLQ, then Gold on RustFS.
+3. Checks Bronze, Silver, DLQ and Gold against their contracts with
+   `assert_schema_matches`, on both the Spark read and the `_delta_log` read from S3.
+4. Reads Gold from DuckDB:
+   - `CREATE SECRET` from `RUSTFS_*` / `AWS_REGION`, then `delta_scan('s3://…')`;
+   - the same `DESCRIBE`, exact row, aggregate and scanned-file checks as the local test.
+5. Asserts zero copy: the run prefix's object listing (key, size, ETag) is identical
+   before and after, and there is no `gold/metadata/`.
+
 **`test_postgis_sink.py`**
 
 - **DDL:** `geometry_columns` reports `srid = 4326`, `type = POINT`, 2 dimensions.
@@ -304,4 +361,7 @@ fixture fails with a hint if PostgreSQL is unreachable or lacks PostGIS.
 | `-m integration` selects 0 tests | Run from the repo root so `pyproject.toml` is picked up |
 | `telemetry-silver` / `telemetry-gold` / `telemetry-postgis: command not found`, or `No module named 'psycopg'` | Re-run `uv pip install -e '.[dev]'` to register new console scripts and dependencies |
 | `SpatialSchemaVersionError` | The PostgreSQL table was migrated by newer code; upgrade the checkout |
-| `SilverChangeFeedDisabledError` | Silver was created before M2; rebuild it ([gold-aggregation.md §7](gold-aggregation.md#7-operations)) |
+| `SilverChangeFeedDisabledError` | Silver was created before M2; rebuild it ([gold-aggregation.md §8](gold-aggregation.md#8-operations)) |
+| `IO Error: Failed to download extension "delta"` | First `INSTALL delta` needs network access; run once online, then the extension is cached in `~/.duckdb/extensions` |
+| `connection has an unfinished result from execute()` | DuckDB 2.x keeps a result open after `fetchone()`; use `fetchall()` (see `duckdb_support.fetch_single_row`) |
+| `… schema drifted from its contract:` followed by a list | A written table or contract no longer matches its spec; each line names the column and the name/position/type/nullability difference |

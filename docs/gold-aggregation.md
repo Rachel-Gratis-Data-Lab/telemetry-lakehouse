@@ -15,6 +15,7 @@ metrics:
   folded into its hour instead of replacing the hour's rollup.
 - Writes are `MERGE INTO` only. The table uses Liquid Clustering and an
   Iceberg-compatible layout.
+- DuckDB reads the table zero-copy through its `delta` extension (§6).
 
 ## 1. Pipeline
 
@@ -189,11 +190,87 @@ Delta raises the protocol to reader 2 / writer 7 by itself. The table features a
   failed on Hive's ACID lock tables.
 
 So Gold stays path-based, like Bronze and Silver, and **Iceberg-ready**: turning on
-UniForm later is one table property, once a metastore exists. Until then, DuckDB can
-read the table zero-copy through its `delta` extension. The DuckDB read check is a
-separate M2 item.
+UniForm later is one table property, once a metastore exists.
 
-## 6. Running
+**OSS path-based UniForm limitation.** On Delta 3.3 OSS, a path-based table has no
+Iceberg `metadata/` directory, so no reader can use an Iceberg path to it. That covers
+DuckDB's `iceberg` extension too. Serving therefore reads **the Delta table itself**
+through DuckDB's `delta` extension (§6). IcebergCompatV2 still pays off: the data files
+are already Iceberg-compatible, so enabling UniForm later rewrites no data.
+
+## 6. Serving: zero-copy DuckDB reads
+
+DuckDB reads Gold **in place** with its `delta` extension (`delta_scan`, built on
+delta-kernel-rs). Nothing is exported, copied or converted.
+
+```text
+DuckDB delta_scan('s3://<bucket>/gold/telemetry_hourly')
+   → reads _delta_log (protocol reader 2 / writer 7, columnMapping=name)
+   → resolves physical Parquet names (col-<uuid>) to the logical GOLD_SCHEMA names
+   → scans only the snapshot's active Parquet files, where Spark wrote them
+```
+
+### Column mapping
+- Gold uses `delta.columnMapping.mode=name`, so its Parquet footers contain only physical
+  `col-<uuid>` column names.
+- The `delta` extension maps them back through the `_delta_log` schema.
+- `DESCRIBE SELECT * FROM delta_scan(...)` returns the 20 `GOLD_SCHEMA` columns, in
+  contract order:
+
+| `GOLD_SCHEMA` (Spark) | DuckDB |
+|---|---|
+| `string` | `VARCHAR` |
+| `bigint` | `BIGINT` |
+| `double` | `DOUBLE` |
+| `timestamp` | `TIMESTAMP WITH TIME ZONE` (UTC instants) |
+
+- A plain `read_parquet` of a Gold data file shows only the physical names.
+- A glob over `**/*.parquet` also counts files that a MERGE has removed from the snapshot,
+  until `VACUUM` deletes them.
+- So always read Gold through `delta_scan`.
+
+| Component | Version tested |
+|---|---|
+| `duckdb` (Python, dev extra) | 2.0.1 (`>=2.0,<3`) |
+| DuckDB `delta` extension | `f41762b37b` (installed with `INSTALL delta`) |
+
+`INSTALL delta` downloads the extension into `~/.duckdb/extensions` on first use, so it
+needs network access once, like Spark's Maven jars.
+
+### Reading Gold on RustFS
+Configure DuckDB with the same `RUSTFS_*` / `AWS_REGION` values the pipeline uses.
+
+- `ENDPOINT` is `host:port`, with no scheme.
+- `USE_SSL` follows the scheme of `RUSTFS_ENDPOINT`.
+- The URI is `s3://`, not `s3a://`.
+
+```sql
+INSTALL delta; LOAD delta;
+SET TimeZone = 'UTC';
+CREATE SECRET rustfs (
+    TYPE s3, KEY_ID '<RUSTFS_ACCESS_KEY>', SECRET '<RUSTFS_SECRET_KEY>',
+    REGION '<AWS_REGION>', ENDPOINT 'localhost:9000', URL_STYLE 'path', USE_SSL false
+);
+SELECT device_type, geohash_prefix, window_start, event_count, avg_temperature_c
+FROM delta_scan('s3://telemetry-lakehouse/gold/telemetry_hourly')
+ORDER BY window_start, device_type, geohash_prefix;
+```
+
+The tests build this secret with `tests/unit/duckdb_support.create_rustfs_secret`
+from `StorageSettings` and never print it.
+
+### What is verified
+| Check | Local (`test_gold_duckdb_read.py`) | RustFS (`test_gold_duckdb_rustfs.py`) |
+|---|---|---|
+| `delta` extension loaded; logical names, order and types match the `GOLD_SCHEMA` mapping | ✅ | ✅ |
+| Parquet footers hold only physical `col-…` names (the mapping is real) | ✅ | — |
+| Every row and column equal to Spark's Delta read, timestamps compared as epoch µs, doubles exact | ✅ | ✅ |
+| Aggregates equal: count, `sum` of the bigint columns, `min`/`max` of every column, non-NULL and distinct counts | ✅ | ✅ |
+| Files DuckDB scanned = Spark's `inputFiles()` for the snapshot | ✅ | ✅ |
+| Zero copy: no file or object added, changed or removed (local: size, mtime, sha256; RustFS: key, size, ETag); no `metadata/` | ✅ | ✅ |
+| After a late-reading MERGE, DuckDB follows the new snapshot, while a raw Parquet glob over-counts | ✅ | — |
+
+## 7. Running
 
 ```bash
 set -a && source .env && set +a
@@ -203,7 +280,7 @@ telemetry-gold --available-now   # process current Silver changes, then exit
 scripts/show_tables.py gold
 ```
 
-## 7. Operations
+## 8. Operations
 
 - **Silver must have Change Data Feed.** New Silver tables are created with
   `delta.enableChangeDataFeed=true`. A Silver table created before M2 lacks it, so Gold
@@ -224,10 +301,10 @@ scripts/show_tables.py gold
 - **Silver schema evolution.** If Silver gains a column, Gold's change stream stops on
   the schema change. Restart `telemetry-gold` to pick it up.
 
-## 8. Known limitations / next steps
+## 9. Known limitations / next steps
 
-- UniForm Iceberg metadata is not generated (see §5). The DuckDB zero-copy read check is
-  a separate M2 item.
+- UniForm Iceberg metadata is not generated (see §5). Zero-copy serving uses DuckDB's
+  `delta` extension instead (§6), not an Iceberg reader.
 - The PostGIS spatial sink is a separate query over the same Silver change feed, not a
   consumer of these rollups. It keeps the latest point per device; see
   [postgis-sink.md](postgis-sink.md).
@@ -235,3 +312,5 @@ scripts/show_tables.py gold
   granularities would be separate tables.
 - `OPTIMIZE`, which rewrites files into clustered order, is not scheduled. Until it runs,
   file skipping on `device_type` and `geohash_prefix` relies on plain per-file stats.
+- `VACUUM` is not scheduled either. Files removed by a MERGE stay in the bucket, which is
+  harmless for `delta_scan` but not for raw Parquet globs (§6).

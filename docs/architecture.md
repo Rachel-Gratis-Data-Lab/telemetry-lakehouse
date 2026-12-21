@@ -30,7 +30,8 @@ Showcase Project #1 implements a zero-data-loss streaming telemetry lakehouse on
 | Silver reconciliation + DLQ (Bronze Delta → Silver/DLQ Delta) | ✅ M1 | [silver-reconciliation.md](silver-reconciliation.md) |
 | Gold hourly rollups (Silver CDF → Gold Delta, Liquid Clustering, Iceberg-compatible) | ✅ M2 | [gold-aggregation.md](gold-aggregation.md) |
 | PostGIS spatial sink (Silver CDF → latest point per device, `geometry(Point, 4326)`, GiST) | ✅ M2 | [postgis-sink.md](postgis-sink.md) |
-| DuckDB zero-copy read check | ⏳ M2 (planned) | — |
+| DuckDB zero-copy read check (`delta` extension over Gold; column mapping resolved) | ✅ M2 | [gold-aggregation.md §6](gold-aggregation.md#6-serving-zero-copy-duckdb-reads) |
+| Schema/contract suite (every schema pinned; written tables checked against contracts) | ✅ M2 | [testing.md](testing.md) |
 | Test tiers and `scripts/verify.sh` | ✅ | [testing.md](testing.md) |
 
 ## 3. Data Flow (Medallion Architecture)
@@ -53,7 +54,7 @@ Showcase Project #1 implements a zero-data-loss streaming telemetry lakehouse on
         Liquid Clustering, IcebergCompatV2                   telemetry_gold_spatial
             │                                                (ON CONFLICT upsert, GiST)
             ▼
-  DuckDB zero-copy read                                                     ⏳
+  DuckDB zero-copy read (delta_scan: _delta_log + Parquet in place)          ✅
 ```
 
 Exactly-once at every hop comes from the same three pieces: a Spark checkpoint per
@@ -63,7 +64,7 @@ checkpoint commit are separate. A guarded upsert makes a replayed batch a no-op 
 [postgis-sink.md §4](postgis-sink.md#4-upsert-semantics)).
 
 ### Design decisions
-*The first two approved 2026-12-20; the rest 2026-12-21.*
+*The first two approved 2026-12-20; the rest 2026-12-21 (DuckDB serving included).*
 
 - **Validation happens at Silver, not Bronze.** Bronze is a byte-faithful landing zone.
   - Parsing at Bronze would let a bad parse or contract bug lose data before it is
@@ -94,6 +95,12 @@ checkpoint commit are separate. A guarded upsert makes a replayed batch a no-op 
   - Gold sets `delta.enableIcebergCompatV2` and name column mapping, but not
     `delta.universalFormat.enabledFormats`.
   - Details: [gold-aggregation.md §5](gold-aggregation.md#5-table-layout-liquid-clustering-and-iceberg-compatibility).
+- **Serving reads Delta natively in DuckDB, not Iceberg.** Because path-based Gold has
+  no Iceberg metadata, DuckDB reads it with its `delta` extension.
+  - The extension reads `_delta_log`, resolves name-mode column mapping, and scans the
+    snapshot's Parquet files in place. Nothing is copied or converted.
+  - Spark and DuckDB results are tested for exact equality, locally and on RustFS.
+  - Details: [gold-aggregation.md §6](gold-aggregation.md#6-serving-zero-copy-duckdb-reads).
 - **The PostGIS sink streams Silver's change feed and skips unchanged rows.**
   - It is its own query and checkpoint, next to Gold, and keeps the latest point per
     device.
@@ -257,6 +264,7 @@ tests/
 | psycopg (`psycopg[binary]`) | `>=3.2,<4` | PostGIS sink: `ON CONFLICT` upserts, geometry SQL, safe identifier composition (`psycopg.sql`) |
 | PostgreSQL + PostGIS | 16 + 3.5 (`postgis/postgis:16-3.5`) | Compose service; not a pip dependency |
 | confluent-kafka, boto3 | dev extra | Integration-test producer/admin and RustFS cleanup |
+| duckdb | dev extra, `>=2.0,<3` (tested 2.0.1) | Zero-copy Gold reads via the `delta` extension (`f41762b37b`), which `INSTALL delta` downloads once into `~/.duckdb` |
 
 The first Spark start downloads the Maven jars into `~/.ivy2`, so it needs network access
 once.
