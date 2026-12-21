@@ -32,4 +32,18 @@ GOLD_ENV: dict[str, str] = {
     "SPARK_MAX_FILES_PER_TRIGGER": "10",
 }
 
-SECRET_VALUES: tuple[str, ...] = ("sentinel-access-key", "sentinel-secret-key")
+POSTGRES_ENV: dict[str, str] = {
+    "POSTGRES_HOST": "sentinel-postgres",
+    "POSTGRES_PORT": "15432",
+    "POSTGRES_DB": "sentinel_db",
+    "POSTGRES_USER": "sentinel_user",
+    "POSTGRES_PASSWORD": "sentinel-pg-password",
+}
+
+POSTGIS_ENV: dict[str, str] = {**GOLD_ENV, **POSTGRES_ENV}
+
+SECRET_VALUES: tuple[str, ...] = (
+    "sentinel-access-key",
+    "sentinel-secret-key",
+    "sentinel-pg-password",
+)

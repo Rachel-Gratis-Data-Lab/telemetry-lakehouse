@@ -1,4 +1,5 @@
-"""Shared data contracts: Spark schemas, DLQ failure codes, payload models, Gold layout."""
+"""Shared data contracts: Spark schemas, DLQ failure codes, payload models, Gold layout,
+PostGIS sink constants."""
 
 from telemetry_lakehouse.contracts.failures import (
     FAILURE_PRECEDENCE,
@@ -14,6 +15,16 @@ from telemetry_lakehouse.contracts.gold import (
     GOLD_TABLE_PROPERTIES,
     GOLD_WINDOW_DURATION,
 )
+from telemetry_lakehouse.contracts.postgis import (
+    POSTGIS_COLUMNS,
+    POSTGIS_DEFAULT_SCHEMA,
+    POSTGIS_DEVICE_TYPE_INDEX,
+    POSTGIS_GEOM_INDEX,
+    POSTGIS_MIGRATIONS_TABLE,
+    POSTGIS_PAYLOAD_COLUMNS,
+    POSTGIS_SRID,
+    POSTGIS_TABLE,
+)
 from telemetry_lakehouse.contracts.schemas import (
     BRONZE_SCHEMA,
     DLQ_KEY,
@@ -26,6 +37,8 @@ from telemetry_lakehouse.contracts.schemas import (
     KNOWN_METRICS_SCHEMA,
     KNOWN_TELEMETRY_SCHEMA,
     KNOWN_TOP_LEVEL_KEYS,
+    POSTGIS_KEY,
+    POSTGIS_SINK_SCHEMA,
     REQUIRED_STRING_FIELDS,
     SILVER_KEY,
     SILVER_SCHEMA,
@@ -62,6 +75,16 @@ __all__ = [
     "KNOWN_TELEMETRY_SCHEMA",
     "KNOWN_TOP_LEVEL_KEYS",
     "MAX_FUTURE_SKEW",
+    "POSTGIS_COLUMNS",
+    "POSTGIS_DEFAULT_SCHEMA",
+    "POSTGIS_DEVICE_TYPE_INDEX",
+    "POSTGIS_GEOM_INDEX",
+    "POSTGIS_KEY",
+    "POSTGIS_MIGRATIONS_TABLE",
+    "POSTGIS_PAYLOAD_COLUMNS",
+    "POSTGIS_SINK_SCHEMA",
+    "POSTGIS_SRID",
+    "POSTGIS_TABLE",
     "REQUIRED_STRING_FIELDS",
     "SILVER_KEY",
     "SILVER_SCHEMA",

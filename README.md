@@ -25,10 +25,14 @@ transactions, open-format interoperability, and local Infrastructure-as-Code.
   - Liquid Clustering (`clusterBy("device_type", "geohash_prefix")`), no Hive
     partitions, and an Iceberg-compatible layout (IcebergCompatV2).
   - → [docs/gold-aggregation.md](docs/gold-aggregation.md)
-- **Serving (planned):**
-  - a PostgreSQL + PostGIS spatial sink;
-  - a zero-copy DuckDB read check. UniForm Iceberg metadata needs a metastore in Delta
-    3.3 OSS; see [gold-aggregation.md §5](docs/gold-aggregation.md#5-table-layout-liquid-clustering-and-iceberg-compatibility).
+- **PostGIS spatial sink (implemented):** Silver Change Data Feed → latest point per
+  device in PostgreSQL `telemetry_gold_spatial`.
+  - `geometry(Point, 4326)` with a GiST index, kept in WGS 84 with no reprojection.
+  - Guarded `ON CONFLICT (device_id)` upserts: replays write nothing, and stale readings
+    never overwrite newer ones.
+  - → [docs/postgis-sink.md](docs/postgis-sink.md)
+- **Serving (planned):** a zero-copy DuckDB read check. UniForm Iceberg metadata needs a
+  metastore in Delta 3.3 OSS; see [gold-aggregation.md §5](docs/gold-aggregation.md#5-table-layout-liquid-clustering-and-iceberg-compatibility).
 - **Local stack:** Docker Compose (Kafka, RustFS, LocalStack, PostgreSQL + PostGIS) plus
   `terraform/`.
   - RustFS stores the Delta tables.
@@ -46,7 +50,7 @@ uv venv && uv pip install -e '.[dev]'
 cp .env.example .env                      # needed for --integration
 
 scripts/verify.sh                         # fast, container-free: pytest + ruff + mypy
-scripts/verify.sh --integration           # + live Kafka/RustFS end-to-end tests
+scripts/verify.sh --integration           # + live Kafka/RustFS/PostGIS end-to-end tests
 scripts/verify.sh --help
 ```
 
@@ -54,11 +58,12 @@ Run the pipeline locally:
 
 ```bash
 set -a && source .env && set +a
-docker compose up -d --wait kafka rustfs && docker compose run --rm rustfs-bucket-init
+docker compose up -d --wait kafka rustfs postgres && docker compose run --rm rustfs-bucket-init
 telemetry-bronze --available-now   # Kafka → Bronze
 telemetry-silver --available-now   # Bronze → Silver + DLQ
 telemetry-gold --available-now     # Silver change feed → Gold hourly rollups
-scripts/show_tables.py             # row counts + rows of bronze, silver, dlq, gold (--help for options)
+telemetry-postgis --available-now  # Silver change feed → PostGIS latest point per device
+scripts/show_tables.py             # row counts + rows of bronze, silver, dlq, gold, postgis (--help for options)
 ```
 
 Test tiers, isolation and troubleshooting: [docs/testing.md](docs/testing.md).
@@ -71,15 +76,16 @@ Test tiers, isolation and troubleshooting: [docs/testing.md](docs/testing.md).
 - `src/telemetry_lakehouse/`:
   - `storage.py`: shared RustFS/S3A settings, Delta conf and table layout;
   - `contracts/`: schemas, DLQ failure codes, payload models;
-  - `bronze/`, `silver/`, `gold/`: one package per layer.
+  - `bronze/`, `silver/`, `gold/`: one package per layer; `gold/postgis/` is the
+    PostGIS spatial sink.
 
   File-level layout: [docs/architecture.md §6](docs/architecture.md#6-code-layout).
-- `tests/`: `unit/` (container-free) and `integration/` (live Kafka + RustFS).
+- `tests/`: `unit/` (container-free) and `integration/` (live Kafka + RustFS + PostGIS).
 - `scripts/verify.sh`: fast checks by default; `--integration` adds the live-stack tests.
 - `docs/`:
   - `architecture.md`: data flow, design decisions, storage, configuration, dependencies;
-  - `bronze-ingest.md`, `silver-reconciliation.md`, `gold-aggregation.md`: layer
-    contracts and operations;
+  - `bronze-ingest.md`, `silver-reconciliation.md`, `gold-aggregation.md`,
+    `postgis-sink.md`: layer contracts and operations;
   - `testing.md`: test tiers and troubleshooting.
 
 ## Milestones & Roadmap

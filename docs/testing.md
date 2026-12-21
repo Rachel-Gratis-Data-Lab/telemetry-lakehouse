@@ -5,7 +5,7 @@
 | Command | Runs | Needs |
 |---|---|---|
 | `scripts/verify.sh` | pytest (fast tiers) + ruff + mypy | `.venv`, JDK 17 |
-| `scripts/verify.sh --integration` | the above, then starts kafka + rustfs, creates the bucket, loads `.env`, runs `pytest -m integration` | + Docker, `.env` |
+| `scripts/verify.sh --integration` | the above, then starts kafka + rustfs + postgres, creates the bucket, loads `.env`, runs `pytest -m integration` | + Docker, `.env` |
 | `.venv/bin/pytest` | tiers 1–3 (integration deselected) | `.venv`, JDK 17 |
 | `.venv/bin/pytest -m integration` | tier 4 only | running stack, `.env` exported |
 
@@ -17,23 +17,30 @@ java -version                            # must report 17
 cp .env.example .env                     # only needed for --integration
 ```
 
-`--integration` leaves kafka and rustfs running. Stop them with
-`docker compose stop kafka rustfs`.
+`--integration` leaves kafka, rustfs and postgres running. Stop them with
+`docker compose stop kafka rustfs postgres`.
 
 ### Inspecting tables
 
-`scripts/show_tables.py` loads `.env`, reads the Delta tables in RustFS and prints each
-table's row count and rows, in a stable key order.
+`scripts/show_tables.py` loads `.env`, reads the Delta tables in RustFS and the PostGIS
+sink table in PostgreSQL, and prints each table's row count and rows, in a stable key
+order.
 
 ```bash
-scripts/show_tables.py                     # bronze, silver, dlq, gold (default TableLayout paths)
+scripts/show_tables.py                     # bronze, silver, dlq, gold (default TableLayout paths) + postgis
 scripts/show_tables.py silver dlq --limit 0
+scripts/show_tables.py postgis             # PostGIS only: geom as WKT + SRID, ordered by device_id; no Spark
 scripts/show_tables.py --horizontal        # one line per row instead of one block per row
 scripts/show_tables.py --path s3a://telemetry-lakehouse/_it/<run_id>/silver
+scripts/show_tables.py postgis --pg-schema it_<run_id>
 ```
 
-Integration tests delete their `_it/<run_id>/` tables on teardown. To inspect them, use
-`--path` while a test is still running (for example, from a debugger breakpoint).
+If PostgreSQL is not configured or not reachable, the `postgis` section says so and the
+Delta tables still print.
+
+Integration tests delete their `_it/<run_id>/` tables and drop their `it_<run_id>`
+PostgreSQL schemas on teardown. To inspect them, use `--path` / `--pg-schema` while a test
+is still running (for example, from a debugger breakpoint).
 
 `verify.sh` also runs ruff and mypy over `scripts/`.
 
@@ -46,7 +53,7 @@ overrides the default marker filter.
 Shared helpers:
 
 - `tests/unit/sentinels.py`: fake env values (`STORAGE_ENV`, `BRONZE_ENV`, `SILVER_ENV`,
-  `GOLD_ENV`).
+  `GOLD_ENV`, `POSTGRES_ENV`, `POSTGIS_ENV`).
 - `tests/unit/conftest.py`: the local Spark session and the example payloads.
 - `tests/unit/silver_support.py`: payload builders, Bronze table seeding, and Silver
   stream runs.
@@ -91,10 +98,25 @@ Shared helpers:
   - The source options read the change feed (`readChangeFeed=true`) with
     `maxFilesPerTrigger`.
   - The Gold conf adds UTC on top of the shared conf.
+- **`test_postgis_config.py`**
+  - `PostgresSettings` reads the `POSTGRES_*` sentinels; `PostgisSinkSettings` composes
+    `GoldSettings` + `PostgresSettings`; the checkpoint is `gold/postgis_spatial`.
+  - Each missing variable is named, and several missing ones are named in one error.
+  - Ports `0`, `70000`, `-1`, `abc`, `54.32` and unknown fields are rejected.
+  - Connection settings are keywords, not a URL; the password is absent from `repr()`.
+- **`test_postgis_sql.py`** (rendered with `as_string(None)`, no database)
+  - Migration versions are unique and increasing; every DDL statement is `IF NOT EXISTS`.
+  - v1 matches the table spec: `device_id` primary key, `geometry(Point, 4326)`, the GiST
+    and `device_type` indexes; declared columns follow `POSTGIS_COLUMNS`.
+  - The upsert conflicts on `device_id`, carries the `>` / `IS DISTINCT FROM` guard over
+    every payload column, never rewrites the key, builds
+    `ST_SetSRID(ST_MakePoint(lon, lat), 4326)` and never calls `ST_Transform`.
+  - Epoch microseconds convert exactly to aware UTC; off-contract rows are rejected.
 - **`test_static_rules.py`**: an AST scan of the **whole package**:
   - no Python UDFs and no `repartition(1)` anywhere;
   - no `expr` / `selectExpr` / `sql`, no direct writes (`write`, `save`, `mode`, …)
-    and no `overwrite` in `gold/`;
+    and no `overwrite` in `gold/`, including `gold/postgis/`;
+  - no `ST_Transform` in `gold/postgis/` (coordinates stay WGS 84);
   - every `createIfNotExists` passes `addColumns(<*_SCHEMA>)`;
   - every function that runs a MERGE calls `assert_columns_match`.
 
@@ -127,6 +149,15 @@ Shared helpers:
   - An affected window with no Silver rows comes back with NULL metrics, which means
     delete.
   - No Python UDF markers in the plans.
+- **`test_postgis_transform.py`** (Silver seeded with the real Silver MERGE, so the change
+  feed is real)
+  - The newest reading per device wins, and a later commit carrying an older reading
+    doesn't.
+  - An `update_preimage` is never chosen, and a batch holding only pre-images yields no
+    rows.
+  - Same-timestamp ties break by commit version, then ingestion, partition and offset.
+  - The output is `POSTGIS_SINK_SCHEMA` and carries `extra_metrics`; non-Silver input is
+    rejected; no Python UDF markers in the plans.
 - **Both Bronze and Silver files** check for no Python UDF markers in the analyzed,
   optimized or executed plans. They also AST-ban UDF registration in `bronze/`, and `udf` / `expr` /
   `selectExpr` / `sql` in `silver/` and `contracts/`.
@@ -182,18 +213,21 @@ Shared helpers:
   - **End to end:** Bronze → Silver → Gold with the v1, v2 and tombstone examples.
 
 ### 4. Integration (`tests/integration/`, `@pytest.mark.integration`)
-These tests run against the live Compose `kafka` + `rustfs`.
+These tests run against the live Compose `kafka` + `rustfs` + `postgres`
+(`telemetry-postgres`, `postgis/postgis:16-3.5`).
 
 **Isolation.** Every test gets its own resources:
 
 - topic `telemetry.it.<run_id>` (2 partitions);
 - consumer group `bronze-it-<run_id>`;
 - tables under `s3a://$RUSTFS_BUCKET/_it/<run_id>/`;
-- checkpoints under `tmp_path`, via a patched `SPARK_CHECKPOINT_DIR`.
+- checkpoints under `tmp_path`, via a patched `SPARK_CHECKPOINT_DIR`;
+- PostgreSQL schema `it_<run_id>` (the `pg_schema` fixture) for PostGIS tests.
 
-**Teardown** always stops streams, deletes the topic and deletes the `_it/<run_id>/`
-prefix. The fixture creates the bucket if it is missing, so `rustfs-bucket-init` is
-optional for tests.
+**Teardown** always stops streams, deletes the topic, deletes the `_it/<run_id>/`
+prefix, and drops the `it_<run_id>` schema with `CASCADE`. The fixture creates the bucket
+if it is missing, so `rustfs-bucket-init` is optional for tests. The `postgres_settings`
+fixture fails with a hint if PostgreSQL is unreachable or lacks PostGIS.
 
 **`test_bronze_kafka_rustfs.py`**
 
@@ -226,6 +260,38 @@ optional for tests.
    - `GOLD_SCHEMA`, the windows, the Bourne geohash, and the rollup values.
 4. Re-runs Gold with the same checkpoint and checks that no commit is added.
 
+**`test_postgis_sink.py`**
+
+- **DDL:** `geometry_columns` reports `srid = 4326`, `type = POINT`, 2 dimensions.
+  `pg_indexes` shows `USING gist (geom)` on `idx_telemetry_gold_spatial_geom`, the
+  `device_type` index and the `device_id` primary key. `information_schema.columns`
+  shows `geometry`, `timestamptz` and `jsonb`. A second `ensure_spatial_schema` is a
+  no-op, with one ledger row. A ledger version newer than the code fails with
+  `SpatialSchemaVersionError`.
+- **Idempotent upsert:** the same batch upserted again (also reversed) affects 0 rows,
+  and every row, including `updated_at`, is unchanged.
+- **Stale-replay guard:**
+  - an older reading is ignored;
+  - a same-timestamp identical reading writes nothing;
+  - a same-timestamp correction and a newer reading are applied, with `updated_at` and
+    `geom` following.
+  - JSONB with reordered keys is not a change.
+- **Spatial query:** seven stations (Bourne, Buzzards Bay, Wareham, Woods Hole, plus
+  Providence, Nantucket, London as decoys).
+  - `geom && ST_MakeEnvelope(-70.75, 41.50, -70.45, 41.80, 4326)` returns exactly the
+    four Buzzards Bay stations.
+  - `ST_DWithin` 0.15° of Bourne, and `ST_DWithin` on `geography` within 15 km, return
+    Bourne, Buzzards Bay and Wareham.
+  - `ST_X = longitude`, `ST_Y = latitude` and SRID 4326 hold for every row.
+  - `EXPLAIN` with `enable_seqscan = off` uses `idx_telemetry_gold_spatial_geom` for
+    both predicates.
+- **End to end:** Kafka → Bronze → Silver → `run_postgis_sink` on RustFS + PostgreSQL.
+  - One row per device with its latest reading; a malformed message never arrives.
+  - A re-run on the same checkpoint and a fresh-checkpoint replay leave every row
+    unchanged.
+  - A later late, older Bourne reading leaves Bourne unchanged, while a newer Wareham
+    reading updates it.
+
 ## Troubleshooting
 
 | Symptom | Cause / fix |
@@ -234,6 +300,8 @@ optional for tests.
 | Slow first Spark test | One-time Maven download into `~/.ivy2` |
 | `Missing required environment variable(s)…` in integration | Export `.env`: `set -a && source .env && set +a` (the `--integration` flag does this) |
 | `Kafka unreachable` / `RustFS unreachable` | Start the stack: `docker compose up -d --wait kafka rustfs` |
+| `PostgreSQL unreachable` | Start it: `docker compose up -d --wait postgres` |
 | `-m integration` selects 0 tests | Run from the repo root so `pyproject.toml` is picked up |
-| `telemetry-silver` / `telemetry-gold: command not found` | Re-run `uv pip install -e '.[dev]'` to register new console scripts |
+| `telemetry-silver` / `telemetry-gold` / `telemetry-postgis: command not found`, or `No module named 'psycopg'` | Re-run `uv pip install -e '.[dev]'` to register new console scripts and dependencies |
+| `SpatialSchemaVersionError` | The PostgreSQL table was migrated by newer code; upgrade the checkout |
 | `SilverChangeFeedDisabledError` | Silver was created before M2; rebuild it ([gold-aggregation.md §7](gold-aggregation.md#7-operations)) |

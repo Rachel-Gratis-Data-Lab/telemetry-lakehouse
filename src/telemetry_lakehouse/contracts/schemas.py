@@ -180,6 +180,36 @@ GOLD_SCHEMA: StructType = StructType(
 # Gold composite key (MERGE condition): one row per device type, cell and window.
 GOLD_KEY: tuple[str, ...] = ("device_type", "geohash_prefix", "window_start", "window_end")
 
+# ---------------------------------------------------------------------------
+# PostGIS spatial sink (latest Silver reading per device -> PostgreSQL)
+# ---------------------------------------------------------------------------
+
+# Rows Spark hands to the PostGIS upsert, in ``telemetry_gold_spatial`` column
+# order (minus ``geom``, built in SQL, and ``updated_at``, set by PostgreSQL).
+# ``event_timestamp_us`` is Silver's ``event_timestamp`` as epoch microseconds,
+# so the driver converts it to an aware UTC datetime exactly, independent of
+# the Python process time zone.
+POSTGIS_SINK_SCHEMA: StructType = StructType(
+    [
+        StructField("device_id", StringType(), nullable=False),
+        StructField("device_type", StringType(), nullable=False),
+        StructField("event_id", StringType(), nullable=False),
+        StructField("event_timestamp_us", LongType(), nullable=False),
+        StructField("latitude", DoubleType(), nullable=False),
+        StructField("longitude", DoubleType(), nullable=False),
+        StructField("battery_pct", DoubleType(), nullable=True),
+        StructField("signal_rssi_dbm", IntegerType(), nullable=True),
+        StructField("temperature_c", DoubleType(), nullable=True),
+        StructField("humidity_pct", DoubleType(), nullable=True),
+        StructField("pressure_hpa", DoubleType(), nullable=True),
+        StructField("wind_speed_mps", DoubleType(), nullable=True),
+        StructField("extra_metrics", StringType(), nullable=True),
+    ]
+)
+
+# PostGIS sink key (``ON CONFLICT`` target): one row per device.
+POSTGIS_KEY: tuple[str, ...] = ("device_id",)
+
 
 def assert_columns_match(actual: StructType, expected: StructType, *, what: str) -> None:
     """Raise unless ``actual`` has exactly ``expected``'s column names, order and types.

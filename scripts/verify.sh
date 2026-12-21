@@ -3,9 +3,9 @@
 #
 #   scripts/verify.sh                 Fast, container-free checks: pytest (unit +
 #                                     local Delta smoke), ruff, mypy.
-#   scripts/verify.sh --integration   Fast checks, then start kafka + rustfs via
-#                                     docker compose, load .env, and run
-#                                     `pytest -m integration`.
+#   scripts/verify.sh --integration   Fast checks, then start kafka + rustfs +
+#                                     postgres via docker compose, load .env,
+#                                     and run `pytest -m integration`.
 #
 # Requires: .venv with `uv pip install -e '.[dev]'` and a JDK 17 on PATH.
 set -euo pipefail
@@ -38,8 +38,8 @@ if [[ "$integration" == true ]]; then
     exit 1
   fi
 
-  echo "==> docker compose: kafka + rustfs (healthy) + bucket init"
-  docker compose up -d --wait kafka rustfs
+  echo "==> docker compose: kafka + rustfs + postgres (healthy) + bucket init"
+  docker compose up -d --wait kafka rustfs postgres
   docker compose run --rm rustfs-bucket-init
 
   echo "==> pytest -m integration (with .env loaded)"
@@ -49,7 +49,7 @@ if [[ "$integration" == true ]]; then
   set +a
   .venv/bin/pytest -m integration
 
-  echo "Note: kafka and rustfs are left running; stop with: docker compose stop kafka rustfs"
+  echo "Note: kafka, rustfs and postgres are left running; stop with: docker compose stop kafka rustfs postgres"
 fi
 
 echo "==> verify.sh: all checks passed"

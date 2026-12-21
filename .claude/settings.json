@@ -9,8 +9,16 @@
       "Bash(.venv/bin/mypy *)",
       "Bash(.venv/bin/python scripts/show_tables.py*)",
       "Bash(scripts/verify.sh*)",
+      "Bash(.venv/bin/telemetry-bronze --available-now)",
+      "Bash(.venv/bin/telemetry-silver --available-now)",
+      "Bash(.venv/bin/telemetry-gold --available-now)",
+      "Bash(.venv/bin/telemetry-postgis --init-only)",
+      "Bash(.venv/bin/telemetry-postgis --available-now)",
+      "Bash(ls *)",
       "Bash(grep *)",
-      "Bash(cat *)"
+      "Bash(cat *)",
+      "Bash(head *)",
+      "Bash(tail *)"
     ],
     "deny": [
       "Bash(git *)",
@@ -19,7 +27,13 @@
       "Bash(sed -i *)",
       "Bash(cat <<*)",
       "Bash(cat >*)",
-      "Bash(cat .env)"
+      "Bash(cat * >*)",
+      "Bash(cat * >>*)",
+      "Bash(cat .env*)",
+      "Bash(cat ./.env*)",
+      "Bash(grep * .env*)",
+      "Bash(head * .env*)",
+      "Bash(tail * .env*)"
     ],
     "ask": [
       "Bash(*)"

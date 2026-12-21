@@ -215,6 +215,8 @@ scripts/show_tables.py gold
      both MERGEs are idempotent.
   4. Delete `${SPARK_CHECKPOINT_DIR}/gold/telemetry_hourly` and run `telemetry-gold`.
      Gold must start over because Silver's history restarted.
+  5. Likewise delete `${SPARK_CHECKPOINT_DIR}/gold/postgis_spatial` and run
+     `telemetry-postgis` ([postgis-sink.md §7](postgis-sink.md#7-operations)).
 - **Deleting the Gold checkpoint** replays the Silver snapshot. This is safe: nothing
   changes. It re-reads all of Silver.
 - **Backpressure.** `SPARK_MAX_FILES_PER_TRIGGER` caps how many Silver change files each
@@ -226,7 +228,9 @@ scripts/show_tables.py gold
 
 - UniForm Iceberg metadata is not generated (see §5). The DuckDB zero-copy read check is
   a separate M2 item.
-- The PostGIS spatial sink is still planned.
+- The PostGIS spatial sink is a separate query over the same Silver change feed, not a
+  consumer of these rollups. It keeps the latest point per device; see
+  [postgis-sink.md](postgis-sink.md).
 - Windows are fixed one-hour tumbling windows (`GOLD_WINDOW_DURATION`). Other
   granularities would be separate tables.
 - `OPTIMIZE`, which rewrites files into clustered order, is not scheduled. Until it runs,
