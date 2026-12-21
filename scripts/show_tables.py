@@ -7,7 +7,7 @@ reads each table with ``spark.read.format("delta")``.
 
 Usage (from the repo root, with the stack running):
 
-    .venv/bin/python scripts/show_tables.py                  # bronze, silver, dlq
+    .venv/bin/python scripts/show_tables.py                  # bronze, silver, dlq, gold
     .venv/bin/python scripts/show_tables.py silver dlq       # selected tables
     .venv/bin/python scripts/show_tables.py --limit 0        # every row
     .venv/bin/python scripts/show_tables.py --horizontal     # one line per row
@@ -27,6 +27,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SORT_KEYS: tuple[tuple[str, ...], ...] = (
     ("kafka_topic", "kafka_partition", "kafka_offset"),  # bronze, dlq
     ("device_id", "event_timestamp"),  # silver
+    ("device_type", "geohash_prefix", "window_start"),  # gold
 )
 
 

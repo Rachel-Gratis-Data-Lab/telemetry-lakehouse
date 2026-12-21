@@ -4,6 +4,7 @@
 - ``KNOWN_TELEMETRY_SCHEMA``: the core producer fields Silver parses from
   ``raw_payload``; anything else is carried in ``extra_metrics``.
 - ``SILVER_SCHEMA`` / ``DLQ_SCHEMA``: Silver and Dead-Letter-Queue tables.
+- ``GOLD_SCHEMA``: hourly rollups by device type and geohash cell.
 """
 
 from __future__ import annotations
@@ -142,6 +143,42 @@ DLQ_SCHEMA: StructType = StructType(
 
 # DLQ identity: a Bronze row's Kafka coordinates (insert-only MERGE key).
 DLQ_KEY: tuple[str, ...] = ("kafka_topic", "kafka_partition", "kafka_offset")
+
+# ---------------------------------------------------------------------------
+# Gold (hourly rollups of Silver)
+# ---------------------------------------------------------------------------
+
+GOLD_SCHEMA: StructType = StructType(
+    [
+        # Clustering & grouping keys
+        StructField("device_type", StringType(), nullable=False),
+        StructField("geohash_prefix", StringType(), nullable=False),
+        StructField("window_start", TimestampType(), nullable=False),
+        StructField("window_end", TimestampType(), nullable=False),
+        # Volume & fleet health
+        StructField("event_count", LongType(), nullable=False),
+        StructField("distinct_device_count", LongType(), nullable=False),
+        StructField("avg_battery_pct", DoubleType(), nullable=True),
+        StructField("min_battery_pct", DoubleType(), nullable=True),
+        StructField("avg_signal_rssi_dbm", DoubleType(), nullable=True),
+        # Environmental metric rollups (matching SILVER_SCHEMA core fields)
+        StructField("avg_temperature_c", DoubleType(), nullable=True),
+        StructField("min_temperature_c", DoubleType(), nullable=True),
+        StructField("max_temperature_c", DoubleType(), nullable=True),
+        StructField("avg_humidity_pct", DoubleType(), nullable=True),
+        StructField("min_humidity_pct", DoubleType(), nullable=True),
+        StructField("max_humidity_pct", DoubleType(), nullable=True),
+        StructField("avg_pressure_hpa", DoubleType(), nullable=True),
+        StructField("avg_wind_speed_mps", DoubleType(), nullable=True),
+        StructField("max_wind_speed_mps", DoubleType(), nullable=True),
+        # Lineage / metadata
+        StructField("max_event_timestamp", TimestampType(), nullable=False),
+        StructField("updated_at", TimestampType(), nullable=False),
+    ]
+)
+
+# Gold composite key (MERGE condition): one row per device type, cell and window.
+GOLD_KEY: tuple[str, ...] = ("device_type", "geohash_prefix", "window_start", "window_end")
 
 
 def assert_columns_match(actual: StructType, expected: StructType, *, what: str) -> None:

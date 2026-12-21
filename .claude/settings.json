@@ -1,9 +1,25 @@
 {
   "permissions": {
+    "allow": [
+      "Bash(.venv/bin/pytest *)",
+      "Bash(.venv/bin/pytest)",
+      "Bash(set -a && source .env && set +a && .venv/bin/pytest -m integration*)",
+      "Bash(.venv/bin/ruff check *)",
+      "Bash(.venv/bin/ruff format --check *)",
+      "Bash(.venv/bin/mypy *)",
+      "Bash(.venv/bin/python scripts/show_tables.py*)",
+      "Bash(scripts/verify.sh*)",
+      "Bash(grep *)",
+      "Bash(cat *)"
+    ],
     "deny": [
       "Bash(git *)",
       "Bash(rm -rf *)",
-      "Bash(sudo *)"
+      "Bash(sudo *)",
+      "Bash(sed -i *)",
+      "Bash(cat <<*)",
+      "Bash(cat >*)",
+      "Bash(cat .env)"
     ],
     "ask": [
       "Bash(*)"

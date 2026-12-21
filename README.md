@@ -18,10 +18,17 @@ transactions, open-format interoperability, and local Infrastructure-as-Code.
     payload.
   - Silver is deliberately stateless (no watermark), so late data is never dropped.
   - → [docs/silver-reconciliation.md](docs/silver-reconciliation.md)
-- **Gold (planned):**
-  - Liquid Clustering (`clusterBy`) aggregations;
+- **Gold (implemented):** Silver Change Data Feed → hourly rollups by `device_type` ×
+  5-char `geohash_prefix`, written with `MERGE INTO`.
+  - Each batch recomputes only the windows it touched, over all Silver rows in them, so a
+    late reading updates its hour without shrinking it.
+  - Liquid Clustering (`clusterBy("device_type", "geohash_prefix")`), no Hive
+    partitions, and an Iceberg-compatible layout (IcebergCompatV2).
+  - → [docs/gold-aggregation.md](docs/gold-aggregation.md)
+- **Serving (planned):**
   - a PostgreSQL + PostGIS spatial sink;
-  - zero-copy DuckDB reads via Delta UniForm.
+  - a zero-copy DuckDB read check. UniForm Iceberg metadata needs a metastore in Delta
+    3.3 OSS; see [gold-aggregation.md §5](docs/gold-aggregation.md#5-table-layout-liquid-clustering-and-iceberg-compatibility).
 - **Local stack:** Docker Compose (Kafka, RustFS, LocalStack, PostgreSQL + PostGIS) plus
   `terraform/`.
   - RustFS stores the Delta tables.
@@ -50,7 +57,8 @@ set -a && source .env && set +a
 docker compose up -d --wait kafka rustfs && docker compose run --rm rustfs-bucket-init
 telemetry-bronze --available-now   # Kafka → Bronze
 telemetry-silver --available-now   # Bronze → Silver + DLQ
-scripts/show_tables.py             # row counts + rows of bronze, silver, dlq (--help for options)
+telemetry-gold --available-now     # Silver change feed → Gold hourly rollups
+scripts/show_tables.py             # row counts + rows of bronze, silver, dlq, gold (--help for options)
 ```
 
 Test tiers, isolation and troubleshooting: [docs/testing.md](docs/testing.md).
@@ -63,15 +71,15 @@ Test tiers, isolation and troubleshooting: [docs/testing.md](docs/testing.md).
 - `src/telemetry_lakehouse/`:
   - `storage.py`: shared RustFS/S3A settings, Delta conf and table layout;
   - `contracts/`: schemas, DLQ failure codes, payload models;
-  - `bronze/`, `silver/`: one package per layer;
-  - `gold/`: planned.
+  - `bronze/`, `silver/`, `gold/`: one package per layer.
 
   File-level layout: [docs/architecture.md §6](docs/architecture.md#6-code-layout).
 - `tests/`: `unit/` (container-free) and `integration/` (live Kafka + RustFS).
 - `scripts/verify.sh`: fast checks by default; `--integration` adds the live-stack tests.
 - `docs/`:
   - `architecture.md`: data flow, design decisions, storage, configuration, dependencies;
-  - `bronze-ingest.md`, `silver-reconciliation.md`: layer contracts and operations;
+  - `bronze-ingest.md`, `silver-reconciliation.md`, `gold-aggregation.md`: layer
+    contracts and operations;
   - `testing.md`: test tiers and troubleshooting.
 
 ## Milestones & Roadmap
