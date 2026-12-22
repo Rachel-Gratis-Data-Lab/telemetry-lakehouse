@@ -1,5 +1,7 @@
 # Telemetry Lakehouse (`telemetry-lakehouse`)
 
+[![CI](https://github.com/Rachel-Gratis-Data-Lab/telemetry-lakehouse/actions/workflows/ci.yml/badge.svg)](https://github.com/Rachel-Gratis-Data-Lab/telemetry-lakehouse/actions/workflows/ci.yml)
+
 Zero-data-loss streaming telemetry lakehouse built as Showcase Project #1 in the
 `Rachel-Gratis-Data-Lab` portfolio. Designed to run on a **$0 local container stack**
 while demonstrating exact-once processing, late-arriving event reconciliation, ACID
