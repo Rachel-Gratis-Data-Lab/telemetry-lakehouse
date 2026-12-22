@@ -10,7 +10,8 @@ operations live in the layer docs:
 - [postgis-sink.md](postgis-sink.md)
 
 Tests are described in [testing.md](testing.md). An end-to-end replay with a deterministic
-seed batch is in [demo-walkthrough.md](demo-walkthrough.md).
+seed batch is in [demo-walkthrough.md](demo-walkthrough.md). What changes for a production
+deployment is in [local-to-production.md](local-to-production.md) (§8 below).
 
 ## 1. Objective
 Showcase Project #1 implements a zero-data-loss streaming telemetry lakehouse on a
@@ -35,6 +36,8 @@ Showcase Project #1 implements a zero-data-loss streaming telemetry lakehouse on
 | Schema/contract suite (every schema pinned; written tables checked against contracts) | ✅ M2 | [testing.md](testing.md) |
 | Test tiers and `scripts/verify.sh` | ✅ | [testing.md](testing.md) |
 | CI: GitHub Actions static/IaC checks + `verify.sh` (no containers) | ✅ | [testing.md §CI](testing.md#continuous-integration-githubworkflowsciyml) |
+| Demo walkthrough (`scripts/demo_seed.py` + runbook) | ✅ | [demo-walkthrough.md](demo-walkthrough.md) |
+| v1.0.0 release | ✅ | [CHANGELOG.md](../CHANGELOG.md) |
 
 ## 3. Data Flow (Medallion Architecture)
 
@@ -180,7 +183,8 @@ Operational notes that apply to every layer:
   query's source of truth for progress; the layer docs explain what deleting one does.
 - **Single writer.** Tables use Delta's default S3A log store, which is safe for one
   driver. That is correct for this local stack; multi-writer setups would need a
-  coordinated log store.
+  coordinated log store (see
+  [local-to-production.md §4](local-to-production.md#4-concurrent-consumers-and-jobs)).
 
 ## 5. Configuration
 
@@ -270,3 +274,27 @@ tests/
 
 The first Spark start downloads the Maven jars into `~/.ivy2`, so it needs network access
 once.
+
+## 8. From Local to Production
+
+v1.0.0 is built and verified on a single-host, $0 stack. The design guarantees carry over
+to a production deployment unchanged:
+
+- byte-faithful Bronze;
+- stateless MERGE reconciliation, with no watermark;
+- DLQ quarantine;
+- affected-window Gold recompute;
+- guarded PostGIS upserts.
+
+What changes is the platform around them:
+
+- managed Kafka, S3 and PostgreSQL;
+- a Spark cluster with checkpoints on object storage;
+- a coordinated Delta log store once a table has more than one writer;
+- workload identity and TLS instead of `.env` keys and plaintext;
+- scheduled `OPTIMIZE` / `VACUUM`;
+- scaling by partitions and executors rather than by more writer queries.
+
+The full guide covers deployment, concurrent consumers and jobs, security, high-volume
+scaling, and a readiness checklist:
+[local-to-production.md](local-to-production.md).

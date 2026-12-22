@@ -314,3 +314,6 @@ scripts/show_tables.py gold
   file skipping on `device_type` and `geohash_prefix` relies on plain per-file stats.
 - `VACUUM` is not scheduled either. Files removed by a MERGE stay in the bucket, which is
   harmless for `delta_scan` but not for raw Parquet globs (§6).
+- Scheduling both, and the multi-writer log store they need next to a streaming MERGE,
+  are covered in
+  [local-to-production.md](local-to-production.md#4-concurrent-consumers-and-jobs).

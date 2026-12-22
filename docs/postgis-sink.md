@@ -197,7 +197,10 @@ The sink applies the DDL itself on every start, so `--init-only` is optional.
 
 - Each batch's rows (at most one per device) go through the Spark driver. That is fine
   for this stack's fleet sizes. A very large fleet would want a partition-parallel writer
-  or a staging table with `COPY`.
+  or a staging table with `COPY` (see
+  [local-to-production.md §6](local-to-production.md#6-high-volume-scaling)).
+- Connections are plaintext on localhost; production needs `sslmode=verify-full`
+  ([local-to-production.md §5](local-to-production.md#5-security)).
 - The table keeps only the latest point per device. A track history (for example a
   time-partitioned `telemetry_gold_spatial_history`) would be a separate table.
 - Only the `public` schema is used by the CLI; tests use isolated `it_<run_id>` schemas

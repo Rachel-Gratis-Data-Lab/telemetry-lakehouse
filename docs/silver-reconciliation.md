@@ -212,6 +212,7 @@ telemetry-silver --available-now   # drain current Bronze data, then exit
 
 - `extra_metrics` values are strings, so numeric typing of unknown fields is not
   preserved.
-- No Liquid Clustering at Silver yet. Clustering on (`device_id`, `event_timestamp`)
-  would make MERGE file skipping sharper and is a candidate for M2.
+- No Liquid Clustering at Silver in v1.0.0. Clustering on (`device_id`,
+  `event_timestamp`) would make MERGE file skipping sharper at high volume; see
+  [local-to-production.md §6](local-to-production.md#6-high-volume-scaling).
 - DLQ rows are not reprocessed automatically.

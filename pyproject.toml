@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "telemetry-lakehouse"
-version = "0.1.0"
-description = "Zero-data-loss streaming telemetry lakehouse skeleton"
+version = "1.0.0"
+description = "Zero-data-loss streaming telemetry lakehouse on a $0 local stack (Kafka, Delta Lake, DuckDB, PostGIS)"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
