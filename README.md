@@ -44,7 +44,66 @@ transactions, open-format interoperability, and local Infrastructure-as-Code.
   - RustFS stores the Delta tables.
   - LocalStack is only the Terraform validation target.
 
-Full details: [docs/architecture.md](docs/architecture.md).
+Full details: [docs/architecture.md](docs/architecture.md). Moving beyond the local
+stack (deployment, concurrent jobs, security, scaling):
+[docs/local-to-production.md](docs/local-to-production.md). Release notes:
+[CHANGELOG.md](CHANGELOG.md).
+
+## Verified Guarantees (`v1.0.0`)
+
+Each item is checked by the test suite ([docs/testing.md](docs/testing.md)) and shown live
+in the [demo walkthrough](docs/demo-walkthrough.md).
+
+- **Late-arriving events reconcile without duplicates.** Silver inserts a new event more
+  than 24 h late, and a stale duplicate never overwrites a newer row. Gold recomputes the
+  late reading's whole hour (count 3 → 4).
+- **Zero silent loss.** Silver + DLQ + collapsed duplicates = Bronze. Every DLQ row has
+  one failure code and its byte-identical raw payload.
+- **Exactly-once, idempotent re-runs.** A same-checkpoint re-run adds no Delta commits.
+  A fresh-checkpoint replay leaves Silver, DLQ, Gold (0 updated / 0 inserted / 0 deleted)
+  and PostGIS (`updated_at` unchanged) as they were.
+- **Safe write history.** `_delta_log` checks show only `CREATE TABLE` plus append
+  (Bronze) or `MERGE` (Silver, DLQ, Gold) commits, never `Overwrite`. Each table has
+  exactly one writer query and checkpoint. Gold and PostGIS are independent concurrent
+  consumers of Silver's Change Data Feed. Multi-writer setups:
+  [local-to-production.md §4](docs/local-to-production.md#4-concurrent-consumers-and-jobs).
+- **Gold layout.** Liquid Clustering on (`device_type`, `geohash_prefix`), no partition
+  columns, IcebergCompatV2 with name column mapping.
+- **Zero-copy DuckDB reads** of Gold through the native `delta` extension:
+  - name-mode column mapping is resolved;
+  - rows and aggregates equal Spark's exactly;
+  - no object is added or changed.
+
+  UniForm Iceberg metadata is not generated for OSS path-based Delta 3.3 tables; see
+  [gold-aggregation.md §5](docs/gold-aggregation.md#5-table-layout-liquid-clustering-and-iceberg-compatibility).
+- **PostGIS spatial sink:**
+  - `geometry(Point, 4326)` with no reprojection;
+  - `EXPLAIN` shows the GiST index serving `&&` and `ST_DWithin`;
+  - guarded upserts ignore stale readings.
+- **IaC and stack config:** `terraform fmt -check`, `terraform validate` (LocalStack
+  provider) and `docker compose config` pass in CI on every PR.
+
+## Demo walkthrough
+
+[docs/demo-walkthrough.md](docs/demo-walkthrough.md) is a copy-paste runbook that replays
+the whole lakehouse on the local stack with a deterministic batch from
+`scripts/demo_seed.py`.
+
+- **Phase `initial`:** v1/v2 readings around Buzzards Bay / Bourne, Woods Hole and
+  Wareham, out-of-area decoys, and one record per DLQ case.
+- **Phase `late`:** a late reading and a duplicate, sent after the first pass.
+
+It walks through:
+
+- every tier with `scripts/show_tables.py`;
+- PostGIS `&&` / `ST_DWithin` spatial queries;
+- a DuckDB zero-copy `delta_scan` of Gold;
+- Gold recomputing an hour when a late reading arrives;
+- re-runs of Gold and PostGIS that change nothing.
+
+```bash
+.venv/bin/python scripts/demo_seed.py --phase initial --dry-run   # preview the batch, no Kafka
+```
 
 ## Verification (`scripts/verify.sh`)
 
@@ -75,28 +134,6 @@ scripts/show_tables.py             # row counts + rows of bronze, silver, dlq, g
 
 Test tiers, isolation and troubleshooting: [docs/testing.md](docs/testing.md).
 
-### Demo walkthrough
-
-[docs/demo-walkthrough.md](docs/demo-walkthrough.md) is a copy-paste runbook that replays
-the whole lakehouse on the local stack with a deterministic batch from
-`scripts/demo_seed.py`.
-
-- **Phase `initial`:** v1/v2 readings around Buzzards Bay / Bourne, Woods Hole and
-  Wareham, out-of-area decoys, and one record per DLQ case.
-- **Phase `late`:** a late reading and a duplicate, sent after the first pass.
-
-It walks through:
-
-- every tier with `scripts/show_tables.py`;
-- PostGIS `&&` / `ST_DWithin` spatial queries;
-- a DuckDB zero-copy `delta_scan` of Gold;
-- Gold recomputing an hour when a late reading arrives;
-- re-runs of Gold and PostGIS that change nothing.
-
-```bash
-.venv/bin/python scripts/demo_seed.py --phase initial --dry-run   # preview the batch, no Kafka
-```
-
 ### Continuous Integration
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every pull request and on
@@ -115,6 +152,7 @@ and no LocalStack token secret is needed. Details:
 ## Repository Layout
 
 - `AGENTS.md` — Concise project rules, commands, and non-negotiable invariants (linked from `CLAUDE.md`)
+- `CHANGELOG.md` — Release notes (v1.0.0)
 - `docker-compose.yml` — Local stack: Kafka, RustFS (+ `rustfs-init`, `rustfs-bucket-init`), LocalStack, PostgreSQL + PostGIS
 - `terraform/` — Modular LocalStack IaC definitions
 - `src/telemetry_lakehouse/`:
@@ -137,32 +175,19 @@ and no LocalStack token secret is needed. Details:
     `postgis-sink.md`: layer contracts and operations;
   - `testing.md`: test tiers and troubleshooting;
   - `demo-walkthrough.md`: end-to-end demo runbook (seed → every tier → idempotent
-    re-runs → teardown).
+    re-runs → teardown);
+  - `local-to-production.md`: production deployment, concurrent consumers/jobs,
+    security, high-volume scaling.
 
 ## Milestones & Roadmap
 
-This project tracks delivery using GitHub Milestones (`M0`–`M2`) leading to a `v1.0.0` showcase release.
+Delivery was tracked with GitHub Milestones (`M0`–`M2`), leading to the `v1.0.0` showcase
+release. All four are complete; see [CHANGELOG.md](CHANGELOG.md).
 
 | Milestone | Scope | Target | Exit Criteria |
 | :--- | :--- | :--- | :--- |
 | ✅ **M0 — Foundation & IaC Contract** | Docker Compose runtime (Kafka, RustFS, LocalStack, PostgreSQL/PostGIS), Terraform skeleton (`terraform/`), dual-store docs | Dec 18, 2026<br>✅ Done (Dec 19, 2026) | `docker compose config --quiet`, `terraform fmt -check -recursive`, `terraform validate` pass; smoke check verified |
 | ✅ **M1 — Ingestion & Curation** | Kafka consumer, PySpark Bronze ingestion, Silver cleaning/deduplication (`MERGE INTO`), DLQ quarantine | Dec 22, 2026<br>✅ Done (Dec 20, 2026) | End-to-end streaming batch writes Delta tables & routes malformed tuples to DLQ |
 | ✅ **M2 — Serving & Verification** | Gold aggregations, PostGIS spatial sink, `pytest` schema/contract tests, DuckDB zero-copy read check (native `delta` extension) | Dec 23, 2026<br>✅ Done (Dec 21, 2026) | Contract suite green; zero-copy DuckDB reads and spatial queries verified |
-| **v1.0.0 — Tagged Release** | Release polish, CI/CD checks, reproducible runbook, tagged GitHub Release | Mid-Jan 2027 | Tagged `v1.0.0` with clean local reproduction steps |
+| ✅ **v1.0.0 — Tagged Release** | Release polish, CI checks, reproducible demo runbook, Local → Production guide, tagged GitHub Release | Mid-Jan 2027<br>✅ Done (Dec 22, 2026) | Tagged `v1.0.0` with clean local reproduction steps ([demo-walkthrough.md](docs/demo-walkthrough.md)) |
 
-### GitHub Milestone Issues
-
-* **M0:** `chore(iac): verify compose smoke boot and finalize LocalStack Terraform baseline`
-* **M1:** `feat(pipeline): implement Kafka consumer, Bronze/Silver Delta MERGE, and DLQ`
-* **M2:** `feat(serving): add Gold aggregations, PostGIS sink, contract tests, and DuckDB zero-copy read check`
-* **Release:** `chore(release): prepare v1.0.0 showcase runbook and CI checks`
-
-## Final Verification Targets (`v1.0.0` Showcase Release)
-
-- Late-arriving event reconciliation (>2 hours past event time) without duplicates
-- Concurrent streaming write safety (`_delta_log` isolation checks)
-- Zero-copy DuckDB reads of the Gold Delta table through DuckDB's native `delta`
-  extension, with name-mode column mapping resolved. UniForm Iceberg metadata is not
-  generated for OSS path-based Delta 3.3 tables; see
-  [gold-aggregation.md §5](docs/gold-aggregation.md#5-table-layout-liquid-clustering-and-iceberg-compatibility).
-- `terraform validate` / `terraform plan` against LocalStack + PostGIS spatial index check

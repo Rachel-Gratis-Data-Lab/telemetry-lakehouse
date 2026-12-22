@@ -117,4 +117,7 @@ telemetry-bronze --available-now   # drain everything currently in Kafka, then e
 
 - No DLQ at Bronze by design (see the design decisions in
   [architecture.md §3](architecture.md#design-decisions)).
-- No in-repo continuous-run supervision (restart on failure, metrics export) yet.
+- No in-repo continuous-run supervision (restart on failure, metrics export) yet; see
+  [local-to-production.md §3](local-to-production.md#3-production-deployment).
+- Kafka is plaintext on localhost; SASL/TLS options for a production broker are listed in
+  [local-to-production.md §5](local-to-production.md#5-security).
