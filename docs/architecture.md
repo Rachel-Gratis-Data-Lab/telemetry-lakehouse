@@ -9,7 +9,8 @@ operations live in the layer docs:
 - [gold-aggregation.md](gold-aggregation.md)
 - [postgis-sink.md](postgis-sink.md)
 
-Tests are described in [testing.md](testing.md).
+Tests are described in [testing.md](testing.md). An end-to-end replay with a deterministic
+seed batch is in [demo-walkthrough.md](demo-walkthrough.md).
 
 ## 1. Objective
 Showcase Project #1 implements a zero-data-loss streaming telemetry lakehouse on a

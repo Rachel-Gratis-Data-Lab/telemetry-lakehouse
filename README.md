@@ -75,6 +75,28 @@ scripts/show_tables.py             # row counts + rows of bronze, silver, dlq, g
 
 Test tiers, isolation and troubleshooting: [docs/testing.md](docs/testing.md).
 
+### Demo walkthrough
+
+[docs/demo-walkthrough.md](docs/demo-walkthrough.md) is a copy-paste runbook that replays
+the whole lakehouse on the local stack with a deterministic batch from
+`scripts/demo_seed.py`.
+
+- **Phase `initial`:** v1/v2 readings around Buzzards Bay / Bourne, Woods Hole and
+  Wareham, out-of-area decoys, and one record per DLQ case.
+- **Phase `late`:** a late reading and a duplicate, sent after the first pass.
+
+It walks through:
+
+- every tier with `scripts/show_tables.py`;
+- PostGIS `&&` / `ST_DWithin` spatial queries;
+- a DuckDB zero-copy `delta_scan` of Gold;
+- Gold recomputing an hour when a late reading arrives;
+- re-runs of Gold and PostGIS that change nothing.
+
+```bash
+.venv/bin/python scripts/demo_seed.py --phase initial --dry-run   # preview the batch, no Kafka
+```
+
 ### Continuous Integration
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every pull request and on
@@ -104,13 +126,18 @@ and no LocalStack token secret is needed. Details:
   File-level layout: [docs/architecture.md §6](docs/architecture.md#6-code-layout).
 - `tests/`: `unit/` (container-free) and `integration/` (live Kafka + RustFS + PostGIS).
 - `scripts/verify.sh`: fast checks by default; `--integration` adds the live-stack tests.
+- `scripts/show_tables.py`: row counts and rows of every tier (Delta in RustFS + PostGIS).
+- `scripts/demo_seed.py`: deterministic two-phase demo batch for Kafka
+  ([docs/demo-walkthrough.md](docs/demo-walkthrough.md)).
 - `.github/workflows/ci.yml`: GitHub Actions; static/IaC checks + `scripts/verify.sh` on
   PRs and on pushes to `main`.
 - `docs/`:
   - `architecture.md`: data flow, design decisions, storage, configuration, dependencies;
   - `bronze-ingest.md`, `silver-reconciliation.md`, `gold-aggregation.md`,
     `postgis-sink.md`: layer contracts and operations;
-  - `testing.md`: test tiers and troubleshooting.
+  - `testing.md`: test tiers and troubleshooting;
+  - `demo-walkthrough.md`: end-to-end demo runbook (seed → every tier → idempotent
+    re-runs → teardown).
 
 ## Milestones & Roadmap
 
