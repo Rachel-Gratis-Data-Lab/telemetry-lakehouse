@@ -191,3 +191,6 @@ release. All four are complete; see [CHANGELOG.md](CHANGELOG.md).
 | ✅ **M2 — Serving & Verification** | Gold aggregations, PostGIS spatial sink, `pytest` schema/contract tests, DuckDB zero-copy read check (native `delta` extension) | Dec 23, 2026<br>✅ Done (Dec 21, 2026) | Contract suite green; zero-copy DuckDB reads and spatial queries verified |
 | ✅ **v1.0.0 — Tagged Release** | Release polish, CI checks, reproducible demo runbook, Local → Production guide, tagged GitHub Release | Mid-Jan 2027<br>✅ Done (Dec 22, 2026) | Tagged `v1.0.0` with clean local reproduction steps ([demo-walkthrough.md](docs/demo-walkthrough.md)) |
 
+## Development Notes
+
+Built using an AI-assisted workflow.  Gemini was used for conceptualizing the showcase, carrying out research, and managing project context and implementation plans. Claude Code in Grok Build (Cursor) was used for scaffolding and test implementation, governed by this repository's AGENTS.md invariants and manual review. All architectural decisions, verification gates, git operations, and end-to-end runs were directed and verified directly by a human. 🤖
