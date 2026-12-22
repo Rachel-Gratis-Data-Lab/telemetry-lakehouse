@@ -213,6 +213,19 @@ Shared helpers:
   - Same-timestamp ties break by commit version, then ingestion, partition and offset.
   - The output is `POSTGIS_SINK_SCHEMA` and carries `extra_metrics`; non-Silver input is
     rejected; no Python UDF markers in the plans.
+- **`test_demo_seed.py`** (loads `scripts/demo_seed.py` by path; no Kafka)
+  - The 12 `initial` + 2 `late` records are deterministic. Valid ones validate against
+    `TelemetryV1` / `TelemetryV2`, and the v2 record carries `firmware_version` +
+    `metrics.precipitation_mm`.
+  - Every record goes through the real `parse_bronze` → `classify`: valid records give
+    no failure, and the failure cases give exactly `INVALID_JSON`, `NULL_PAYLOAD`,
+    `MISSING_REQUIRED_FIELD` and `INVALID_WGS84_LAT`.
+  - Station geohashes match the reference encoder (Bourne and Buzzards Bay `drmv3`,
+    London `gcpvj`). The Buzzards Bay bounding box selects exactly the 4 local stations.
+  - The late Bourne reading falls in the initial 14:00 `drmv3` window and is older than
+    Bourne's newest reading. The duplicate is byte-identical to the original.
+  - `--dry-run` needs no Kafka.
+  - The live replay is the runbook in [demo-walkthrough.md](demo-walkthrough.md).
 - **Both Bronze and Silver files** check for no Python UDF markers in the analyzed,
   optimized or executed plans. They also AST-ban UDF registration in `bronze/`, and `udf` / `expr` /
   `selectExpr` / `sql` in `silver/` and `contracts/`.
